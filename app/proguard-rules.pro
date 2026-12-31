@@ -20,10 +20,14 @@
 -dontwarn ai.onnxruntime.**
 -dontwarn org.slf4j.**
 
-# Room (entidades y bases de datos generadas)
+# Room v3 (entidades, DAOs, base de datos generada y migraciones)
 -keep class com.copiloto.core.database.** { *; }
 -keep class * extends androidx.room.RoomDatabase { *; }
+-keep class androidx.room.** { *; }
+-dontwarn androidx.room.**
 -dontwarn androidx.room.paging.**
+-keep class androidx.sqlite.** { *; }
+-dontwarn androidx.sqlite.**
 
 # Koin
 -keep class org.koin.** { *; }
@@ -47,9 +51,23 @@
     *** serializer(...);
 }
 
-# SQLCipher
--keep class net.zetetic.database.sqlcipher.** { *; }
--dontwarn net.zetetic.database.sqlcipher.**
+# SQLCipher 4.21.0 y SQLite
+-keep class net.zetetic.** { *; }
+-dontwarn net.zetetic.**
+
+# Modelos de configuración y rutas de navegación serializadas con kotlinx.serialization
+-keep class com.copiloto.core.config.** { *; }
+-keep class com.copiloto.*Route { *; }
+
+# Componentes declarados en AndroidManifest (servicio FGS, accesibilidad, CDM, tile, NFC, NLS)
+-keep class com.copiloto.CopilotoApp { *; }
+-keep class com.copiloto.MainActivity { *; }
+-keep class com.copiloto.service.** { *; }
+-keep class com.copiloto.companion.** { *; }
+-keep class com.copiloto.tile.** { *; }
+-keep class com.copiloto.nfc.** { *; }
+-keep class com.copiloto.notify.** { *; }
+-keep class com.copiloto.core.platform.NotificationBufferService { *; }
 
 # Enums serializados
 -keepclassmembers enum * {
