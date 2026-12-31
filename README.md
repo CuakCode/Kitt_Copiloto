@@ -148,7 +148,13 @@ PipePipe/NewPipe se abren con `ACTION_SEND` hacia su `RouterActivity`. Para que 
 
 ### Quiero usar un alias con emoticono
 
-En **Ajustes → Alias personales de contactos** escribe el alias tal como lo dirías (por ejemplo «mami ❤️» o «taller») y el nombre o contacto de destino. El autocompletado de contactos es opcional: si no das permiso a Contactos, puedes escribir el nombre a mano. Los alias se guardan en la base de datos local cifrada y no se envían a ningún sitio.
+El emoticono está en el **nombre del contacto** de la agenda, no en el alias hablado.
+
+1. En **Ajustes → Alias personales de contactos**, escribe en el campo **Alias hablado** la palabra que vas a decir (por ejemplo, `taller`).
+2. En **Nombre de contacto**, escribe `taller` y selecciona de la lista de sugerencias el contacto llamado `taller 🚗` (con el emoticono), no el que se llama `taller` sin icono. Si no aparece la lista, puedes escribir el nombre manualmente: el permiso de Contactos y el autocompletado son opcionales.
+3. Pulsa **AÑADIR ALIAS**. Al decir «llama a taller», Kitt resolverá el alias hablado contra el contacto `taller 🚗`.
+
+El alias hablado (`taller`) y el nombre del contacto (`taller 🚗` o `taller` sin icono) son campos distintos: no pongas el emoticono en el alias hablado. Si ya tenías un alias guardado en una versión anterior sin `contactLookupKey`/`contactPhone`, conviene volver a elegir el contacto desde la lista una vez para guardar esos datos y resolverlo con mayor precisión. Los alias se guardan en la base de datos local cifrada (SQLCipher) y no se envían a ningún sitio.
 
 ### ¿Cómo pido ayuda o exporto los logs?
 
