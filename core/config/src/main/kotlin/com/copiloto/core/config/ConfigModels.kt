@@ -46,8 +46,12 @@ data class AudioDefaultsConfig(
     val snrThresholdDb: Double = 8.0,
     val snrNoiseFloorAlpha: Double = 0.02,
     val cooldownMs: Long = 3500,
+    /** Espera tras el TTS de «No entendí la orden» antes de volver a ARMED (anti-eco). */
+    val noMatchCooldownMs: Long = 550,
     val disconnectGraceMs: Long = 30000,
     val beepDelayMs: Long = 120,
+    /** Margen tras el chime de activación antes de abrir el micrófono (0..300 ms). */
+    val postChimeGuardMs: Long = 80,
     val vadSilenceMs: Long = 700,
     val vadMinSpeechMs: Long = 200,
     val maxListenMs: Long = 8000,

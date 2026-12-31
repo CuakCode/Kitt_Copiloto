@@ -96,6 +96,7 @@ class ModelImporter(
                 metrics = mapOf("bytes" to totalBytes.toDouble(), "files" to importFiles.size.toDouble()),
                 labels = mapOf("modelId" to modelId),
             )
+            ModelInstallEvents.notifyChanged()
             return AppResult.Success(result)
         } catch (e: Exception) {
             cleanup(tempDir)

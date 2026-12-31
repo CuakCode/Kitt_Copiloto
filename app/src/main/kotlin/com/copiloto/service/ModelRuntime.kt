@@ -161,6 +161,12 @@ class ModelRuntime(
         is AppResult.Failure -> ""
     }
 
+    /** Id del STT efectivo que se muestra en Inicio ("" si no hay ningún Whisper instalado). */
+    fun effectiveSttModelId(
+        preferredMode: String = SttModelResolver.MODE_AUTO,
+        thermalTier: String = "ACCURATE",
+    ): String = sttModelId(thermalTier = thermalTier, preferredMode = preferredMode)
+
     fun tts(): AppResult<TtsEngine> = synchronized(lock) {
         val catalog = catalogProvider()
         val modelId = catalog.activeProfile.tts

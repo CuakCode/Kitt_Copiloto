@@ -22,6 +22,8 @@ data class DrivingStatus(
     val melMs: Double? = null,
     val embMs: Double? = null,
     val pipelineId: String? = null,
+    /** Id del modelo Whisper efectivo actual (instalado + preferencia/térmico), para Inicio. */
+    val effectiveSttModelId: String = "",
     /** Último modelo Whisper usado y si fue por fallback respecto al preferido/térmico. */
     val sttModelId: String? = null,
     val sttRequestedModelId: String? = null,
@@ -37,6 +39,12 @@ data class DrivingStatus(
     val modelSummary: String = "",
     val lastError: String? = null,
 )
+
+/** Etiqueta compacta del modelo STT efectivo en Inicio; «ninguno» solo si no hay modelo. */
+object HomeModelStatus {
+    fun label(effectiveSttModelId: String?): String =
+        effectiveSttModelId?.trim()?.takeIf { it.isNotEmpty() } ?: "ninguno"
+}
 
 /** Estado observable del servicio para la UI (mismo proceso). */
 class DrivingStatusHolder {

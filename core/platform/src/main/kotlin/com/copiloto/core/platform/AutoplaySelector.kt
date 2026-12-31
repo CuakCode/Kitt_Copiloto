@@ -56,6 +56,7 @@ object AutoplaySelector {
     )
     private val SEARCH_HINT_TOKENS = listOf("buscar", "search", "lupa", "magnif", "query", "consulta")
     private val AD_TEXT_TOKENS = listOf("publicidad", "patrocinado", "sponsored", "advertisement", "anuncio")
+    const val COLD_START_FALLBACK_GRACE_MS = 2_500L
 
     fun analyze(
         root: AutoplayNode?,
@@ -63,6 +64,7 @@ object AutoplaySelector {
         query: String,
         screen: AutoplayBounds,
         elapsedSinceArmMs: Long = Long.MAX_VALUE,
+        coldStart: Boolean = false,
     ): AutoplayScan {
         if (root == null) {
             return AutoplayScan(0, 0, AutoplayDecision.Wait("sin_ventana"))
@@ -148,15 +150,27 @@ object AutoplaySelector {
         if (best != null) {
             return AutoplayScan(nodes, ordered.size, AutoplayDecision.Click(best.node, "query_match"))
         }
+        // En arranque en frío, si aún no hay coincidencia de query, dar tiempo a que la app
+        // pinte los resultados reales antes de pulsar una tarjeta de feed o lanzar fallback.
+        if (coldStart && elapsedSinceArmMs < COLD_START_FALLBACK_GRACE_MS) {
+            return AutoplayScan(nodes, ordered.size, AutoplayDecision.Wait("cold_start_esperando_resultados"))
+        }
         // Un campo de búsqueda vacío indica pantalla de inicio/carga sin consulta: no pulsar
         // tarjetas del feed doméstico; entrar al flujo de búsqueda por accesibilidad.
         val emptyField = searchFieldEmpty
+        val coldStartWaiting = coldStart && elapsedSinceArmMs < COLD_START_FALLBACK_GRACE_MS
         if (emptyField != null) {
+            if (coldStartWaiting) {
+                return AutoplayScan(nodes, ordered.size, AutoplayDecision.Wait("cold_start_esperando_resultados"))
+            }
             return AutoplayScan(nodes, ordered.size, AutoplayDecision.SearchFallback(emptyField, "edit_text_vacio"))
         }
         // Si hay lupa de búsqueda y ningún campo de texto visible, estamos en inicio:
         // no pulsar tarjetas del feed doméstico sin coincidencia con la query.
         if (searchTrigger != null && searchField == null) {
+            if (coldStartWaiting) {
+                return AutoplayScan(nodes, ordered.size, AutoplayDecision.Wait("cold_start_esperando_resultados"))
+            }
             return AutoplayScan(nodes, ordered.size, AutoplayDecision.SearchFallback(searchTrigger, "pantalla_inicio"))
         }
         if (ordered.isNotEmpty()) {

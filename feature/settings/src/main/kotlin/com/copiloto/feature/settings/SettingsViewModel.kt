@@ -21,6 +21,7 @@ import com.copiloto.core.designsystem.AppPalette
 import com.copiloto.core.domain.DrivingStatusHolder
 import com.copiloto.core.domain.SpanishPhoneticNormalizer
 import com.copiloto.core.ml.ModelCatalogStatusChecker
+import com.copiloto.core.ml.ModelInstallEvents
 import com.copiloto.core.ml.ModelImporter
 import com.copiloto.core.ml.OpenWakeWordPipeline
 import com.copiloto.core.ml.PiperTreeImportFlow
@@ -201,6 +202,7 @@ class SettingsViewModel(
             )
         }
         refreshSttStatus()
+        ModelInstallEvents.notifyChanged()
     }
 
     private fun refreshSttStatus() {

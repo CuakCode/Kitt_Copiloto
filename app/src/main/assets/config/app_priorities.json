@@ -51,7 +51,7 @@
       "id": "gmaps",
       "displayName": "Google Maps",
       "packageNames": ["com.google.android.apps.maps"],
-      "uriTemplates": ["google.navigation:q={q}", "geo:0,0?q={q}"]
+      "uriTemplates": ["google.navigation:q={q}&mode=d", "https://www.google.com/maps/dir/?api=1&destination={q}", "geo:0,0?q={q}"]
     },
     {
       "id": "waze",
@@ -69,7 +69,7 @@
       "id": "defaultGps",
       "displayName": "GPS por defecto",
       "packageNames": [],
-      "uriTemplates": ["geo:0,0?q={q}", "google.navigation:q={q}"]
+      "uriTemplates": ["google.navigation:q={q}&mode=d", "https://www.google.com/maps/dir/?api=1&destination={q}", "geo:0,0?q={q}"]
     }
   ],
   "defaultNavigationTargetId": "defaultGps",

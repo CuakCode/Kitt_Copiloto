@@ -1,7 +1,5 @@
 package com.copiloto.core.audio
 
-import android.media.AudioAttributes
-import android.media.AudioFormat
 import android.media.AudioTrack
 import com.copiloto.core.common.AppError
 import com.copiloto.core.common.AppResult
@@ -17,26 +15,16 @@ class PcmAudioPlayer {
         for (i in samples.indices) {
             pcm[i] = (samples[i].coerceIn(-1f, 1f) * 32767f).toInt().coerceIn(-32768, 32767).toShort()
         }
-        val minBuffer = AudioTrack.getMinBufferSize(sampleRate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
-        val bufferBytes = maxOf(minBuffer, sampleRate / 5 * 2)
+        val minBuffer = VoiceAudioOutput.minBufferBytes(sampleRate)
+        val bufferBytes = VoiceAudioOutput.bufferBytes(sampleRate)
         val track = AudioTrack.Builder()
-            .setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                    .build(),
-            )
-            .setAudioFormat(
-                AudioFormat.Builder()
-                    .setSampleRate(sampleRate)
-                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                    .build(),
-            )
+            .setAudioAttributes(VoiceAudioOutput.audioAttributes())
+            .setAudioFormat(VoiceAudioOutput.audioFormat(sampleRate))
             .setBufferSizeInBytes(bufferBytes)
             .setTransferMode(AudioTrack.MODE_STREAM)
             .build()
         try {
+            runCatching { track.setVolume(1f) }
             track.play()
             val chunk = sampleRate / 10
             var offset = 0
@@ -44,6 +32,7 @@ class PcmAudioPlayer {
                 val count = minOf(chunk, pcm.size - offset)
                 val written = track.write(pcm, offset, count, AudioTrack.WRITE_BLOCKING)
                 if (written < 0) throw IllegalStateException("AudioTrack.write devolvió $written")
+                if (written == 0) break
                 offset += written
             }
             // Espera a que se reproduzca el último bloque antes de liberar.

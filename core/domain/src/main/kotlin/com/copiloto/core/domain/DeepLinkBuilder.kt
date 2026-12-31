@@ -19,6 +19,18 @@ data class MediaSearchIntentSpec(
     val extraText: String? = null,
     val uri: String? = null,
     val useSearchExtra: Boolean = false,
+    val flags: Int = 0,
+)
+
+/** Plan de lanzamiento en frío de un fork NewPipe/PipePipe (lógica pura testeable). */
+data class NewPipeLaunchPlan(
+    val warmupWithLaunchIntent: Boolean,
+    val useRouterSend: Boolean,
+    val warmupFlags: Int,
+    val routerFlags: Int,
+    val warmupDelayMs: Long,
+    val autoplayTimeoutMs: Long,
+    val allowAccessibilityDelegate: Boolean,
 )
 
 /**
@@ -32,6 +44,41 @@ object DeepLinkBuilder {
     const val ACTION_SEARCH = "android.intent.action.SEARCH"
     const val NEWPIPE_ROUTER_ACTIVITY = "org.schabi.newpipe.RouterActivity"
     const val PACKAGE_PIPEPIPE = "InfinityLoop1309.NewPipeEnhanced"
+
+    // Flags equivalentes a Intent.FLAG_ACTIVITY_* para mantener core:domain libre de Android.
+    const val FLAG_ACTIVITY_NEW_TASK = 0x10000000
+    const val FLAG_ACTIVITY_CLEAR_TOP = 0x04000000
+    const val FLAG_ACTIVITY_RESET_TASK_IF_NEEDED = 0x00200000
+
+    /** Espera suficiente para cold start real de PipePipe (>= 12 s). */
+    const val AUTOPLAY_TIMEOUT_MS = 20_000L
+    const val MIN_COLD_START_TIMEOUT_MS = 12_000L
+    const val COLD_START_WARMUP_DELAY_MS = 350L
+    /** Espera máxima a que la ventana de PipePipe aparezca tras el warmup (mejor que delay ciego). */
+    const val COLD_START_WINDOW_WAIT_MS = 1_400L
+
+    fun newPipeWarmupFlags(): Int = FLAG_ACTIVITY_NEW_TASK or FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
+
+    fun newPipeRouterFlags(): Int = FLAG_ACTIVITY_NEW_TASK or FLAG_ACTIVITY_CLEAR_TOP
+
+    /**
+     * En arranque en frío se despierta primero la app con su launch intent y se espera un
+     * instante antes de enviar ACTION_SEND al RouterActivity. En caliente se va directo.
+     * Si no hay RouterActivity o falla, se permite el fallback por launch intent/accesibilidad.
+     */
+    fun newPipeLaunchPlan(
+        coldStartGuess: Boolean,
+        routerAvailable: Boolean,
+        accessibilityEnabled: Boolean,
+    ): NewPipeLaunchPlan = NewPipeLaunchPlan(
+        warmupWithLaunchIntent = coldStartGuess && routerAvailable,
+        useRouterSend = routerAvailable,
+        warmupFlags = newPipeWarmupFlags(),
+        routerFlags = newPipeRouterFlags(),
+        warmupDelayMs = if (coldStartGuess && routerAvailable) COLD_START_WARMUP_DELAY_MS else 0L,
+        autoplayTimeoutMs = AUTOPLAY_TIMEOUT_MS,
+        allowAccessibilityDelegate = accessibilityEnabled,
+    )
 
     /** PipePipe y forks de NewPipe que exponen `org.schabi.newpipe.RouterActivity`. */
     fun isNewPipeFork(target: YouTubeTarget): Boolean {
@@ -62,6 +109,7 @@ object DeepLinkBuilder {
             componentClass = NEWPIPE_ROUTER_ACTIVITY,
             mimeType = "text/plain",
             extraText = query,
+            flags = newPipeRouterFlags(),
         )
     }
 

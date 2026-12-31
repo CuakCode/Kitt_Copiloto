@@ -206,6 +206,19 @@ class AudioSessionCoordinator(
         logger.debug("AUDIO", "CAPTURE_STOPPED", "Captura detenida")
     }
 
+    /**
+     * Limpia el estado de Silero VAD y el búfer circular (pre-roll) antes de abrir la
+     * captura de la orden. Se invoca tras el chime de activación y su margen de eco.
+     */
+    fun resetSpeechState(vad: SileroVadDetector? = null) {
+        vad?.reset()
+        synchronized(lock) {
+            rawRing.clear()
+            snrGate.reset()
+            lastGateOpenSeq = 0L
+        }
+    }
+
     fun isCapturing(): Boolean = synchronized(lock) { source != null }
 
     fun currentSnrDb(): Double = lastSnrDb

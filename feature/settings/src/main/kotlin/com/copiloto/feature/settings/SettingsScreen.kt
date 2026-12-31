@@ -2,9 +2,11 @@ package com.copiloto.feature.settings
 
 import android.Manifest
 import android.graphics.drawable.Drawable
+import android.media.AudioManager
 import android.view.ViewGroup
 import android.widget.ImageView
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -63,6 +65,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.copiloto.core.audio.ChimeAudioEnvironment
 import com.copiloto.core.audio.ConfirmationTonePlayer
 import com.copiloto.core.config.ConfigFile
 import com.copiloto.core.designsystem.AppPalette
@@ -123,6 +126,7 @@ fun SettingsScreen(
     var carMac by remember { mutableStateOf("") }
     var carMic by remember { mutableStateOf("") }
     var searxng by remember(state.searxngTemplate) { mutableStateOf(state.searxngTemplate) }
+    var chimeStatus by remember { mutableStateOf<String?>(null) }
 
     val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         viewModel.refreshSystemStatus()
@@ -344,8 +348,8 @@ fun SettingsScreen(
                     )
                     Spacer(Modifier.height(8.dp))
                     ToggleRow(
-                        title = "Sonido al empezar a transcribir",
-                        subtitle = "Chime suave al terminar de hablar y antes de lanzar Whisper; suena después de liberar el micrófono y los efectos.",
+                        title = "Sonido al activar el micrófono",
+                        subtitle = "Chime doble al activar por voz o botón Mic, antes de abrir el micrófono; se omite en llamadas o si cancelas.",
                         checked = state.transcribeChime,
                         onCheckedChange = { viewModel.setTranscribeChime(it) },
                     )
@@ -354,8 +358,36 @@ fun SettingsScreen(
                         horizontalArrangement = Arrangement.Center,
                     ) {
                         SmallButton("PROBAR", onClick = {
-                            coroutineScope.launch(Dispatchers.IO) { ConfirmationTonePlayer().play() }
+                            chimeStatus = "Probando chime…"
+                            coroutineScope.launch {
+                                val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+                                val env = ChimeAudioEnvironment(
+                                    audioMode = audioManager.mode,
+                                    streamVolume = runCatching { audioManager.getStreamVolume(AudioManager.STREAM_MUSIC) }.getOrDefault(-1),
+                                    maxVolume = runCatching { audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC) }.getOrDefault(-1),
+                                )
+                                val result = withContext(Dispatchers.IO) {
+                                    ConfirmationTonePlayer(audioEnvironmentProvider = { env }).playDetailed()
+                                }
+                                chimeStatus = when {
+                                    result.played && result.streamVolume == 0 ->
+                                        "Chime sin volumen (0/${result.maxVolume}) · ${result.reason}"
+                                    result.played ->
+                                        "Chime enviado (vol ${result.streamVolume}/${result.maxVolume}, ok)"
+                                    else ->
+                                        "Chime falló: ${result.reason} · vol ${result.streamVolume}/${result.maxVolume}" +
+                                            (result.error?.let { " · $it" } ?: "")
+                                }
+                            }
                         })
+                    }
+                    chimeStatus?.let { status ->
+                        Text(
+                            text = status,
+                            color = Muted,
+                            fontSize = 11.sp,
+                            modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                        )
                     }
                     Spacer(Modifier.height(6.dp))
                     val audioModes = listOf(

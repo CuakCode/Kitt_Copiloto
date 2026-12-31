@@ -12,7 +12,7 @@
 - **Buscar en Internet** con Brave, DuckDuckGo, Startpage o SearXNG a través del navegador del móvil.
 - **Leer WhatsApp y notificaciones** solo desde la memoria temporal, con lista negra de banca, 2FA y correo corporativo.
 - **Llamar y usar alias personales** como «mamá» o «taller», con autocompletado desde la agenda local y confirmación de seguridad.
-- **Sonido suave al terminar de hablar** para saber que la orden va a transcribirse.
+- **Sonido suave al activar el micrófono** por voz o botón Mic, antes de grabar la orden, para saber que Kitt te escucha.
 - **6 paletas de color**: OLED actual, Ámbar nocturno, Cian hielo, Verde radar, Violeta noche y Día de alto contraste.
 - **Modos para ruido de coche** (Estándar, Coche y Altavoz/Música) y filtro de graves para que Whisper entienda mejor.
 - **Privacidad de notificaciones**: las apps sensibles quedan bloqueadas por defecto y la lista se puede ampliar en Ajustes.
@@ -137,12 +137,12 @@ El filtro y el modo afectan solo a la captura de la orden; el disparador openWak
 
 ### PipePipe no reproduce solo el primer resultado
 
-PipePipe/NewPipe se abren con `ACTION_SEND` hacia su `RouterActivity`. Para que se pulse automáticamente el primer resultado hay que activar el **servicio de accesibilidad opcional** de Kitt Copiloto en los ajustes de Android. Está desactivado por defecto y solo actúa durante 15 segundos después de una orden de YouTube; si no lo activas, la búsqueda se abre igualmente y puedes tocar el resultado a mano.
+PipePipe/NewPipe se abren con `ACTION_SEND` hacia su `RouterActivity`. Para que se pulse automáticamente el primer resultado hay que activar el **servicio de accesibilidad opcional** de Kitt Copiloto en los ajustes de Android. Está desactivado por defecto y solo actúa durante 20 segundos después de una orden de YouTube; si no lo activas, la búsqueda se abre igualmente y puedes tocar el resultado a mano.
 
 ### El pitido no suena por el altavoz del coche
 
-- Comprueba **Ajustes → Audio y ruido de coche → Sonido al empezar a transcribir** y pulsa **PROBAR**.
-- El chime es local, dura 120 ms y suena después de liberar el micrófono; si estás en una llamada o la orden se cancela, no suena.
+- Comprueba **Ajustes → Audio y ruido de coche → Sonido al activar el micrófono** y pulsa **PROBAR**.
+- El chime es local, dura 460 ms (con pre-roll y cola de silencio) y suena al activar por voz o con el botón Mic, antes de abrir el micrófono y grabar la orden; si estás en una llamada o la orden se cancela, no suena.
 - Revisa el volumen multimedia y que el audio del móvil esté saliendo por el Bluetooth del coche.
 - La app no usa el motor TTS del sistema para este pitido.
 

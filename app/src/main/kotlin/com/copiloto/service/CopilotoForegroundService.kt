@@ -1,23 +1,31 @@
 package com.copiloto.service
 
 import android.annotation.SuppressLint
+import android.app.KeyguardManager
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.media.AudioManager
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import android.os.SystemClock
 import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
+import com.copiloto.core.audio.ActivationChimeOutcome
+import com.copiloto.core.audio.ActivationListenSequencer
 import com.copiloto.core.audio.AudioFocusManager
+import com.copiloto.core.audio.ChimeAudioEnvironment
+import com.copiloto.core.audio.ChimePlaybackResult
 import com.copiloto.core.audio.ConfirmationToneGenerator
 import com.copiloto.core.audio.ConfirmationTonePlayer
 import com.copiloto.core.audio.EarconPlayer
 import com.copiloto.core.audio.EarconType
 import com.copiloto.core.audio.MicRoutingManager
 import com.copiloto.core.audio.PcmAudioPlayer
-import com.copiloto.core.audio.TranscriptionChimePolicy
 import com.copiloto.core.common.AppError
 import com.copiloto.core.common.AppLogger
 import com.copiloto.core.common.AppResult
@@ -36,6 +44,7 @@ import com.copiloto.core.ml.OpenWakeWordPipeline
 import com.copiloto.core.domain.Command
 import com.copiloto.core.domain.CommandExecution
 import com.copiloto.core.domain.ConfirmationRequest
+import com.copiloto.core.domain.CooldownPolicy
 import com.copiloto.core.domain.ControlIntent
 import com.copiloto.core.domain.DrivingEvent
 import com.copiloto.core.domain.DrivingState
@@ -48,11 +57,14 @@ import com.copiloto.core.domain.ParseOutcome
 import com.copiloto.core.domain.TranscriptUiState
 import com.copiloto.core.domain.TransitionResult
 import com.copiloto.core.ml.InitialPromptBuilder
+import com.copiloto.core.ml.ModelInstallEvents
 import com.copiloto.core.ml.PreparedWhisperAudio
 import com.copiloto.core.ml.SttModelResolver
 import com.copiloto.core.ml.ThermalGovernor
 import com.copiloto.core.ml.WhisperAudioPreprocessor
 import com.copiloto.core.ml.WhisperDecodePlanner
+import com.copiloto.core.platform.AccessibilityLaunchBridge
+import com.copiloto.core.platform.AndroidScreenStateProvider
 import com.copiloto.core.platform.AudioMode
 import com.copiloto.core.platform.BluetoothMonitor
 import com.copiloto.core.platform.CarConnectionState
@@ -62,11 +74,19 @@ import com.copiloto.core.platform.DeviceStatusProvider
 import com.copiloto.core.platform.IntentLauncher
 import com.copiloto.core.platform.NotificationBufferService
 import com.copiloto.core.platform.NotificationPolicyState
+import com.copiloto.core.platform.PendingUnlockAction
+import com.copiloto.core.platform.PendingUnlockQueue
 import com.copiloto.core.platform.PermissionUtils
+import com.copiloto.core.platform.ScreenAwareLaunchPolicy
+import com.copiloto.core.platform.ScreenLaunchDecision
+import com.copiloto.core.platform.ScreenState
+import com.copiloto.core.platform.ScreenStateProvider
 import com.copiloto.core.platform.ServiceContract
 import com.copiloto.core.platform.SettingsStore
 import com.copiloto.core.platform.normalizeMac
+import com.copiloto.core.platform.toLogLabels
 import com.copiloto.notify.CopilotoNotifications
+import com.copiloto.wake.WakeLaunchActivity
 import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
@@ -102,7 +122,13 @@ class CopilotoForegroundService : Service(), KoinComponent {
     private val micRouting: MicRoutingManager by inject()
     private val pcmPlayer: PcmAudioPlayer by inject()
     private val thermalGovernor: ThermalGovernor by inject()
-    private val transcriptionTonePlayer = ConfirmationTonePlayer()
+    private val audioManager: AudioManager by lazy { getSystemService(Context.AUDIO_SERVICE) as AudioManager }
+    private val screenStateProvider: ScreenStateProvider by lazy { AndroidScreenStateProvider(this) }
+    private val pendingUnlockQueue = PendingUnlockQueue()
+    private val transcriptionTonePlayer = ConfirmationTonePlayer(
+        audioEnvironmentProvider = { currentChimeEnvironment() },
+    )
+    private val activationSequencer = ActivationListenSequencer()
     private val modelRuntime: ModelRuntime by inject()
     private val intentLauncher: IntentLauncher by inject()
     private val contactResolver: ContactResolver by inject()
@@ -119,8 +145,6 @@ class CopilotoForegroundService : Service(), KoinComponent {
     private lateinit var audioSession: AudioSessionCoordinator
     private lateinit var executeUseCase: ExecuteCommandUseCase
 
-    private val audioManager: AudioManager by lazy { getSystemService(Context.AUDIO_SERVICE) as AudioManager }
-
     private var triggerLoopJob: Job? = null
     private var activationJob: Job? = null
     private var cooldownJob: Job? = null
@@ -128,6 +152,16 @@ class CopilotoForegroundService : Service(), KoinComponent {
     private var muteResumeJob: Job? = null
     private var foregroundStarted = false
     private var modeListener: Any? = null
+    private var activationWakeLock: PowerManager.WakeLock? = null
+    private var pendingUnlockJob: Job? = null
+    private var userPresentReceiverRegistered = false
+    private val userPresentReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == Intent.ACTION_USER_PRESENT) {
+                serviceScope.launch { handleUserPresent() }
+            }
+        }
+    }
 
     @Volatile private var muted = false
     @Volatile private var mutedUntilMs = 0L
@@ -151,6 +185,7 @@ class CopilotoForegroundService : Service(), KoinComponent {
     @Volatile private var lastStatusMetricsAt = 0L
     @Volatile private var currentCid: String? = null
     @Volatile private var activationStartedNs = 0L
+    @Volatile private var pendingNoMatchCooldown = false
 
     override fun onCreate() {
         super.onCreate()
@@ -191,6 +226,7 @@ class CopilotoForegroundService : Service(), KoinComponent {
 
         callModeActive = isCallMode(audioManager.mode)
         registerCallModeListener()
+        registerUserPresentReceiver()
         bluetoothMonitor.start(emptyList())
         startObservers()
     }
@@ -225,13 +261,14 @@ class CopilotoForegroundService : Service(), KoinComponent {
             ServiceContract.ACTION_TRIGGER, ServiceContract.ACTION_NFC_TRIGGER -> {
                 manualArm = true
                 unmuteInternal()
+                val triggerSource = if (action == ServiceContract.ACTION_NFC_TRIGGER) "nfc_trigger" else "mic_button"
                 if (stateMachine.current() == DrivingState.Idle || stateMachine.current() is DrivingState.Error) {
-                    armNow(triggerAfter = true)
+                    armNow(triggerAfter = true, triggerSource = triggerSource)
                 } else {
                     if (callModeActive) {
                         serviceScope.launch { stateMachine.dispatch(DrivingEvent.CallStarted) }
                     }
-                    requestManualTrigger()
+                    requestManualTrigger(triggerSource)
                 }
             }
             ServiceContract.ACTION_TILE_TOGGLE -> {
@@ -324,6 +361,7 @@ class CopilotoForegroundService : Service(), KoinComponent {
         serviceScope.launch {
             settingsStore.preferredSttMode.collectLatest { mode ->
                 preferredSttMode = SttModelResolver.normalizeMode(mode)
+                refreshEffectiveSttModel()
             }
         }
         serviceScope.launch {
@@ -349,6 +387,7 @@ class CopilotoForegroundService : Service(), KoinComponent {
                 parserRef.set(buildParser())
                 NotificationPolicyState.policy = configRepo.notificationPolicy.value
                 logger.debug("CONFIG", "HOT_RELOAD", "Configuración recargada en el servicio")
+                refreshEffectiveSttModel()
             }
         }
         serviceScope.launch {
@@ -431,10 +470,25 @@ class CopilotoForegroundService : Service(), KoinComponent {
                     lastThermalPause = action.pauseCapture
                     stateMachine.dispatch(DrivingEvent.ThermalChanged(action.thermalStatus, action.pauseCapture))
                 }
+                refreshEffectiveSttModel()
             }
         }
         serviceScope.launch {
+            ModelInstallEvents.revision.collectLatest { refreshEffectiveSttModel() }
+        }
+        serviceScope.launch { refreshEffectiveSttModel() }
+        serviceScope.launch {
             stateMachine.state.collectLatest { state -> onStateChanged(state) }
+        }
+    }
+
+    private fun refreshEffectiveSttModel() {
+        val id = modelRuntime.effectiveSttModelId(
+            preferredMode = preferredSttMode,
+            thermalTier = thermalGovernor.action.value.sttModelTier,
+        )
+        updateStatus {
+            if (effectiveSttModelId == id) this else copy(effectiveSttModelId = id)
         }
     }
 
@@ -490,7 +544,7 @@ class CopilotoForegroundService : Service(), KoinComponent {
     }
 
     // ---------------------------------------------------------------- arm/disarm
-    private fun armNow(triggerAfter: Boolean) {
+    private fun armNow(triggerAfter: Boolean, triggerSource: String = "mic_button") {
         serviceScope.launch {
             if (!PermissionUtils.hasRecordAudio(this@CopilotoForegroundService)) {
                 logger.warn("SERVICE", "NO_MIC_PERMISSION", "Falta permiso RECORD_AUDIO para armar")
@@ -508,7 +562,7 @@ class CopilotoForegroundService : Service(), KoinComponent {
             if (stateMachine.current() == DrivingState.Idle) stateMachine.dispatch(DrivingEvent.Arm)
             val after = stateMachine.current()
             if (triggerAfter && after == DrivingState.Armed) {
-                requestManualTrigger()
+                requestManualTrigger(triggerSource)
             }
             ensureArmedCapture()
         }
@@ -700,7 +754,7 @@ class CopilotoForegroundService : Service(), KoinComponent {
         }
     }
 
-    private fun requestManualTrigger() {
+    private fun requestManualTrigger(triggerSource: String = "mic_button") {
         if (mutedNow()) return
         if (stateMachine.current() != DrivingState.Armed) return
         triggerLoopJob?.cancel()
@@ -708,7 +762,7 @@ class CopilotoForegroundService : Service(), KoinComponent {
         if (!handlingTrigger.compareAndSet(false, true)) return
         activationJob = serviceScope.launch {
             try {
-                runActivation("manual")
+                runActivation(triggerSource)
             } catch (c: CancellationException) {
                 throw c
             } catch (e: Exception) {
@@ -734,6 +788,7 @@ class CopilotoForegroundService : Service(), KoinComponent {
         trigger?.cancel()
         handlingTrigger.set(false)
         audioSession.stopCapture()
+        clearPendingUnlock(reason)
         if (hadJobs) {
             logger.info(
                 "SERVICE",
@@ -762,6 +817,7 @@ class CopilotoForegroundService : Service(), KoinComponent {
         cancelActiveActivation("disarm")
         cooldownJob?.cancel()
         cooldownJob = null
+        pendingNoMatchCooldown = false
         stateMachine.dispatch(DrivingEvent.Disarm)
         cleanupSession()
         muted = false
@@ -772,12 +828,17 @@ class CopilotoForegroundService : Service(), KoinComponent {
         lastEmbMs = null
         lastPipelineId = null
         currentCarProfile = null
+        val effectiveStt = modelRuntime.effectiveSttModelId(
+            preferredMode = preferredSttMode,
+            thermalTier = thermalGovernor.action.value.sttModelTier,
+        )
         updateStatus {
             DrivingStatus(
                 state = DrivingState.Idle,
                 statusMessage = "En espera",
                 triggerConfigured = activeTrigger is TriggerLoadResult.Ready && modelRuntime.triggerPipelineReady(),
                 pipelineId = OpenWakeWordPipeline.PIPELINE_ID,
+                effectiveSttModelId = effectiveStt,
                 modelSummary = modelRuntime.loadedSummary(),
             )
         }
@@ -823,8 +884,26 @@ class CopilotoForegroundService : Service(), KoinComponent {
             is DrivingState.Cooldown -> {
                 audioSession.stopCapture()
                 cooldownJob?.cancel()
+                val noMatch = pendingNoMatchCooldown
+                pendingNoMatchCooldown = false
+                val cfg = configRepo.audioDefaults.value
+                val waitMs = CooldownPolicy.effectiveCooldownMs(
+                    noMatch = noMatch,
+                    cooldownMs = cfg.cooldownMs,
+                    noMatchCooldownMs = cfg.noMatchCooldownMs,
+                )
+                logger.debug(
+                    "SERVICE",
+                    "COOLDOWN",
+                    "Espera antes de rearmar",
+                    metrics = mapOf(
+                        "cooldownMs" to waitMs.toDouble(),
+                        "noMatch" to if (noMatch) 1.0 else 0.0,
+                    ),
+                    labels = mapOf("mode" to if (noMatch) "no_match" else "general"),
+                )
                 cooldownJob = serviceScope.launch {
-                    delay(configRepo.audioDefaults.value.cooldownMs)
+                    delay(waitMs)
                     stateMachine.dispatch(DrivingEvent.CooldownFinished)
                 }
             }
@@ -852,7 +931,7 @@ class CopilotoForegroundService : Service(), KoinComponent {
 
     private fun stateMessage(state: DrivingState): String = when (state) {
         DrivingState.Idle -> "En espera"
-        DrivingState.Armed -> "Armado: di tu sonido o pulsa el micrófono"
+        DrivingState.Armed -> "Running: di tu sonido o pulsa el micrófono"
         DrivingState.Beep -> "Disparador detectado"
         DrivingState.Listening -> "Te escucho"
         DrivingState.Transcribing -> "Transcribiendo"
@@ -866,6 +945,7 @@ class CopilotoForegroundService : Service(), KoinComponent {
 
     // --------------------------------------------------------------- activation
     private suspend fun runActivation(triggerSource: String) {
+        acquireActivationWakeLock()
         try {
             runActivationInner(triggerSource)
         } finally {
@@ -873,10 +953,29 @@ class CopilotoForegroundService : Service(), KoinComponent {
             // (p. ej. ACTION_CANCEL durante VAD) y evita que la siguiente activación
             // reutilice un foco "held" sin volver a solicitarlo.
             audioFocus.abandon()
+            releaseActivationWakeLock()
+        }
+    }
+
+    private fun acquireActivationWakeLock() {
+        releaseActivationWakeLock()
+        val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+        val lock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "copiloto:activation")
+        lock.setReferenceCounted(false)
+        lock.acquire(ACTIVATION_WAKE_LOCK_TIMEOUT_MS)
+        activationWakeLock = lock
+    }
+
+    private fun releaseActivationWakeLock() {
+        val lock = activationWakeLock
+        activationWakeLock = null
+        if (lock != null) {
+            runCatching { if (lock.isHeld) lock.release() }
         }
     }
 
     private suspend fun runActivationInner(triggerSource: String) {
+        pendingNoMatchCooldown = false
         val trigger = stateMachine.dispatch(DrivingEvent.Trigger)
         if (trigger.current != DrivingState.Beep) {
             logger.debug("TRIGGER", "IGNORED", "Trigger ignorado en estado ${trigger.previous.label}")
@@ -916,21 +1015,6 @@ class CopilotoForegroundService : Service(), KoinComponent {
         )
 
         audioFocus.requestDuck()
-        withContext(Dispatchers.IO) { earconPlayer.play(EarconType.LISTENING) }
-        delay(cfg.beepDelayMs)
-
-        // La captura de la orden se abre con el modo de audio elegido (NS/AEC solo aquí,
-        // nunca durante el bucle openWakeWord).
-        audioSession.stopCapture()
-        when (val started = audioSession.startCaptureForSpeech()) {
-            is AppResult.Failure -> {
-                failActivation(cid, started.error)
-                return
-            }
-            is AppResult.Success -> Unit
-        }
-        stateMachine.dispatch(DrivingEvent.BeepFinished)
-
         val vad = when (val v = modelRuntime.vad()) {
             is AppResult.Failure -> {
                 failActivation(cid, v.error)
@@ -938,6 +1022,34 @@ class CopilotoForegroundService : Service(), KoinComponent {
             }
             is AppResult.Success -> v.value
         }
+
+        // Secuencia exacta al activar (voz o botón Mic): detener openWakeWord -> chime
+        // drenado -> margen anti-eco -> limpiar VAD/pre-roll -> abrir captura de la orden.
+        // El chime nunca entra en el micrófono ni se reproduce después de grabar.
+        val listenStart = activationSequencer.run(
+            enabled = transcribeChime,
+            callActive = callModeActive,
+            postChimeGuardMs = cfg.postChimeGuardMs,
+            stopWakeWord = { audioSession.stopCapture() },
+            playChime = {
+                withContext(Dispatchers.IO) { transcriptionTonePlayer.playDetailed() }
+            },
+            waitGuard = { ms -> if (ms > 0L) delay(ms) },
+            resetVadAndPreRoll = { audioSession.resetSpeechState(vad) },
+            startCaptureForSpeech = { audioSession.startCaptureForSpeech() },
+            isCancelled = { stateMachine.current() != DrivingState.Beep || callModeActive },
+            onChimeFinished = { chimeOutcome -> logActivationChime(cid, triggerSource, chimeOutcome) },
+        )
+        if (listenStart.cancelled) return
+        when (val started = listenStart.startResult) {
+            is AppResult.Failure -> {
+                failActivation(cid, started.error)
+                return
+            }
+            is AppResult.Success -> Unit
+            null -> return
+        }
+        stateMachine.dispatch(DrivingEvent.BeepFinished)
         val capture = when (val c = audioSession.captureSpeech(
             vad = vad,
             maxListenMs = cfg.maxListenMs.toInt(),
@@ -968,11 +1080,10 @@ class CopilotoForegroundService : Service(), KoinComponent {
             metrics = mapOf("speechMs" to capture.speechMs.toDouble(), "capturedMs" to capture.durationMs.toDouble()) + audioMetrics,
             labels = audioLabels,
         )
-        // Detiene AudioRecord y libera NoiseSuppressor/AcousticEchoCanceler ANTES de
-        // cualquier sonido; así el chime no entra en el audio de Whisper ni toca efectos.
+        // Detiene AudioRecord y libera NoiseSuppressor/AcousticEchoCanceler antes de
+        // transcribir. El chime ya sonó al activar: aquí no se reproduce ningún tono.
         audioSession.stopCapture()
         stateMachine.dispatch(DrivingEvent.CaptureFinished)
-        maybePlayTranscriptionChime(cid)
 
         val thermal = thermalGovernor.action.value
         val transcription = when (val stt = transcribe(cid, preparedAudio.samples, thermal, audioMetrics, audioLabels)) {
@@ -994,6 +1105,7 @@ class CopilotoForegroundService : Service(), KoinComponent {
                     outcome = ParseOutcome.NoMatch(""),
                 )
             }
+            pendingNoMatchCooldown = true
             finishWithSpeech(cid, "No te entendí", recordRule = null, transcript = null)
             return
         }
@@ -1021,6 +1133,7 @@ class CopilotoForegroundService : Service(), KoinComponent {
                 ),
                 labels = mapOf("phase" to "rules", "reason" to "no_match"),
             )
+            pendingNoMatchCooldown = true
             finishWithSpeech(cid, "No entendí la orden", recordRule = null, transcript = transcript)
             return
         }
@@ -1046,6 +1159,7 @@ class CopilotoForegroundService : Service(), KoinComponent {
             finishWithSpeech(cid, "No hay nada que confirmar", matched.ruleId, transcript)
             return
         }
+        if (prepareScreenAwareCommand(matched.command, cid)) return
 
         when (val executed = executeUseCase.execute(matched.command, cid)) {
             is AppResult.Failure -> {
@@ -1202,6 +1316,232 @@ class CopilotoForegroundService : Service(), KoinComponent {
         audioFocus.abandon()
     }
 
+    private suspend fun prepareScreenAwareCommand(command: Command, cid: String): Boolean {
+        val commandKind = when (command) {
+            is Command.PlayYouTube -> "youtube"
+            is Command.Navigate -> "maps"
+            else -> return false
+        }
+        val before = screenStateProvider.current()
+        logScreenState("before_command", before, commandKind)
+        return when (ScreenAwareLaunchPolicy.decide(before)) {
+            ScreenLaunchDecision.LaunchImmediately -> false
+            ScreenLaunchDecision.WakeThenLaunch -> {
+                launchWakeActivity()
+                val after = waitForScreenAwake(2_200L)
+                logScreenState("after_wake", after, commandKind)
+                if (after.isDeviceLocked) {
+                    queuePendingUnlock(command, cid)
+                    true
+                } else {
+                    false
+                }
+            }
+            ScreenLaunchDecision.WakeAndQueueForUnlock -> {
+                launchWakeActivity()
+                queuePendingUnlock(command, cid)
+                true
+            }
+        }
+    }
+
+    private suspend fun waitForScreenAwake(maxMs: Long): ScreenState {
+        val deadline = SystemClock.uptimeMillis() + maxMs
+        var state = screenStateProvider.current()
+        while (SystemClock.uptimeMillis() < deadline) {
+            state = screenStateProvider.current()
+            if (state.isInteractive && (!state.isKeyguardLocked || state.isDeviceLocked)) return state
+            delay(100L)
+        }
+        return state
+    }
+
+    private fun launchWakeActivity() {
+        val intent = Intent(this, WakeLaunchActivity::class.java).addFlags(
+            Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_NO_ANIMATION or
+                Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS,
+        )
+        val state = screenStateProvider.current()
+        val started = try {
+            startActivity(intent)
+            true
+        } catch (t: RuntimeException) {
+            logger.warn(
+                "EXEC",
+                "WAKE_LAUNCH_FAILED",
+                "No se pudo iniciar WakeLaunchActivity",
+                labels = mapOf("error" to t.javaClass.simpleName) + state.toLogLabels(),
+            )
+            false
+        }
+        if (!started && PermissionUtils.isAccessibilityServiceEnabled(this, CopilotoAccessibilityService::class.java)) {
+            AccessibilityLaunchBridge.delegate(
+                packageName = packageName,
+                action = Intent.ACTION_MAIN,
+                componentClass = WakeLaunchActivity::class.java.name,
+                mimeType = null,
+                extraText = null,
+                uri = null,
+                flags = intent.flags,
+                tag = "WAKE_LAUNCH",
+            )
+        }
+        logger.info(
+            "EXEC",
+            "WAKE_LAUNCH",
+            if (started) "WakeLaunchActivity iniciada" else "WakeLaunchActivity delegada",
+            labels = mapOf("started" to started.toString(), "tag" to "WAKE_LAUNCH") + state.toLogLabels(),
+        )
+    }
+
+    private suspend fun queuePendingUnlock(command: Command, cid: String) {
+        val action = when (command) {
+            is Command.PlayYouTube -> PendingUnlockAction.PlayYouTube(command.query, command.app)
+            is Command.Navigate -> PendingUnlockAction.NavigateMaps(command.destination, command.app)
+            else -> return
+        }
+        val now = SystemClock.uptimeMillis()
+        pendingUnlockQueue.enqueue(action, now)
+        logger.info(
+            "SERVICE",
+            "PENDING_UNLOCK_QUEUED",
+            "Acción pendiente de desbloqueo guardada en RAM",
+            metrics = mapOf("ttlMs" to PendingUnlockQueue.DEFAULT_TTL_MS.toDouble()),
+            labels = mapOf("kind" to action.kind) + screenStateProvider.current().toLogLabels(),
+        )
+        updateStatus {
+            copy(lastCommandSummary = action.promptText, logLine = "Pendiente de desbloqueo")
+        }
+        startPendingUnlockMonitor()
+        finishWithSpeech(cid, action.promptText, recordRule = null, transcript = null)
+    }
+
+    private fun startPendingUnlockMonitor() {
+        pendingUnlockJob?.cancel()
+        pendingUnlockJob = serviceScope.launch {
+            val deadline = SystemClock.uptimeMillis() + PendingUnlockQueue.DEFAULT_TTL_MS + 1_000L
+            while (isActive && SystemClock.uptimeMillis() < deadline) {
+                delay(500L)
+                if (pendingUnlockQueue.isEmpty()) return@launch
+                val now = SystemClock.uptimeMillis()
+                val action = pendingUnlockQueue.consumeIfUnlocked(now, screenStateProvider.current())
+                if (action != null) {
+                    executePendingUnlock(action)
+                    return@launch
+                }
+                if (pendingUnlockQueue.isExpired(now)) {
+                    logger.info(
+                        "SERVICE",
+                        "PENDING_UNLOCK_EXPIRED",
+                        "Acción pendiente de desbloqueo expirada",
+                        metrics = mapOf("ttlMs" to PendingUnlockQueue.DEFAULT_TTL_MS.toDouble()),
+                    )
+                    return@launch
+                }
+            }
+            pendingUnlockQueue.clearAll()
+        }
+    }
+
+    private suspend fun handleUserPresent() {
+        if (pendingUnlockQueue.isEmpty()) return
+        val state = screenStateProvider.current()
+        logScreenState("user_present", state, "pending_unlock")
+        val action = pendingUnlockQueue.consumeIfUnlocked(SystemClock.uptimeMillis(), state) ?: return
+        pendingUnlockJob?.cancel()
+        pendingUnlockJob = null
+        executePendingUnlock(action)
+    }
+
+    private fun executePendingUnlock(action: PendingUnlockAction) {
+        logger.info(
+            "SERVICE",
+            "PENDING_UNLOCK_RUN",
+            "Ejecutando acción pendiente tras desbloqueo",
+            labels = mapOf("kind" to action.kind) + screenStateProvider.current().toLogLabels(),
+        )
+        serviceScope.launch {
+            val cid = logger.newCid()
+            currentCid = cid
+            acquireActivationWakeLock()
+            audioFocus.requestDuck()
+            try {
+                val command = when (action) {
+                    is PendingUnlockAction.PlayYouTube -> Command.PlayYouTube(action.query, action.requestedApp)
+                    is PendingUnlockAction.NavigateMaps -> Command.Navigate(action.destination, action.navApp)
+                }
+                when (val executed = executeUseCase.execute(command, cid)) {
+                    is AppResult.Failure -> {
+                        updateStatus {
+                            copy(
+                                lastError = executed.error.message,
+                                statusMessage = friendlyError(executed.error),
+                                logLine = "Error",
+                            )
+                        }
+                        speak(cid, friendlyError(executed.error))
+                    }
+                    is AppResult.Success -> when (val outcome = executed.value) {
+                        is CommandExecution.Spoken -> {
+                            updateStatus { copy(lastCommandSummary = outcome.text, logLine = outcome.text) }
+                            speak(cid, outcome.text)
+                        }
+                        is CommandExecution.Cancelled -> speak(cid, outcome.text)
+                        is CommandExecution.NeedsConfirmation -> Unit
+                    }
+                }
+            } finally {
+                audioFocus.abandon()
+                releaseActivationWakeLock()
+            }
+        }
+    }
+
+    private fun clearPendingUnlock(reason: String) {
+        pendingUnlockJob?.cancel()
+        pendingUnlockJob = null
+        val hadPending = pendingUnlockQueue.cancel()
+        if (hadPending) {
+            logger.info(
+                "SERVICE",
+                "PENDING_UNLOCK_CLEARED",
+                "Acción pendiente de desbloqueo descartada",
+                labels = mapOf("reason" to reason),
+            )
+        }
+    }
+
+    private fun logScreenState(stage: String, state: ScreenState, commandKind: String) {
+        logger.info(
+            "EXEC",
+            "SCREEN_STATE",
+            "Estado de pantalla",
+            labels = mapOf("stage" to stage, "commandKind" to commandKind) + state.toLogLabels(),
+        )
+    }
+
+    private fun registerUserPresentReceiver() {
+        if (userPresentReceiverRegistered) return
+        try {
+            ContextCompat.registerReceiver(
+                this,
+                userPresentReceiver,
+                IntentFilter(Intent.ACTION_USER_PRESENT),
+                ContextCompat.RECEIVER_NOT_EXPORTED,
+            )
+            userPresentReceiverRegistered = true
+        } catch (t: RuntimeException) {
+            logger.warn("SERVICE", "RECEIVER_FAILED", "No se pudo registrar ACTION_USER_PRESENT: ${t.javaClass.simpleName}")
+        }
+    }
+
+    private fun unregisterUserPresentReceiver() {
+        if (!userPresentReceiverRegistered) return
+        userPresentReceiverRegistered = false
+        runCatching { unregisterReceiver(userPresentReceiver) }
+    }
+
     private suspend fun finishWithSpeech(cid: String, text: String, recordRule: String?, transcript: String?) {
         stateMachine.dispatch(DrivingEvent.TranscriptReady)
         speak(cid, text)
@@ -1243,38 +1583,58 @@ class CopilotoForegroundService : Service(), KoinComponent {
         audioFocus.abandon()
     }
 
-    private fun maybePlayTranscriptionChime(cid: String) {
-        val cancelled = stateMachine.current() != DrivingState.Transcribing
-        val reason = TranscriptionChimePolicy.reason(
-            enabled = transcribeChime,
-            cancelled = cancelled,
-            callActive = callModeActive,
-            hadSpeech = true,
+    private fun currentChimeEnvironment(): ChimeAudioEnvironment = ChimeAudioEnvironment(
+        audioMode = audioManager.mode,
+        streamVolume = runCatching { audioManager.getStreamVolume(AudioManager.STREAM_MUSIC) }.getOrDefault(-1),
+        maxVolume = runCatching { audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC) }.getOrDefault(-1),
+    )
+
+    private fun logActivationChime(cid: String, triggerSource: String, outcome: ActivationChimeOutcome) {
+        val env = currentChimeEnvironment()
+        val result = outcome.playback ?: ChimePlaybackResult(
+            played = false,
+            audioMode = env.audioMode,
+            streamVolume = env.streamVolume,
+            maxVolume = env.maxVolume,
+            reason = outcome.skippedReason ?: "skipped",
+            error = null,
         )
-        if (!TranscriptionChimePolicy.shouldPlay(transcribeChime, cancelled, callModeActive, true)) {
-            logger.info(
-                "AUDIO",
-                "STT_START_CHIME",
-                "Sonido de inicio de transcripción omitido",
-                cid = cid,
-                metrics = mapOf("played" to 0.0, "durationMs" to ConfirmationToneGenerator.DURATION_MS.toDouble()),
-                labels = mapOf("reason" to reason),
-            )
-            return
+        val message = if (result.played) {
+            "Chime al activar el micrófono"
+        } else {
+            "Chime de activación omitido o no reproducido"
         }
-        // Asíncrono: no suma latencia a sttMs ni bloquea el arranque de Whisper.
-        serviceScope.launch(Dispatchers.IO) {
-            val stillValid = stateMachine.current() == DrivingState.Transcribing && !callModeActive
-            val played = if (stillValid) transcriptionTonePlayer.play() else false
-            logger.info(
-                "AUDIO",
-                "STT_START_CHIME",
-                if (played) "Sonido de inicio de transcripción" else "Sonido de inicio no reproducido",
-                cid = cid,
-                metrics = mapOf("played" to if (played) 1.0 else 0.0, "durationMs" to ConfirmationToneGenerator.DURATION_MS.toDouble()),
-                labels = mapOf("reason" to if (played) "ok" else if (!stillValid) "cancelled" else "audio_error"),
-            )
-        }
+        logger.info(
+            "AUDIO",
+            "STT_START_CHIME",
+            message,
+            cid = cid,
+            metrics = mapOf(
+                "played" to if (result.played) 1.0 else 0.0,
+                "durationMs" to result.durationMs.toDouble(),
+                "sampleRate" to result.sampleRate.toDouble(),
+                "pcmPeak" to result.pcmPeak,
+                "pcmRms" to result.pcmRms,
+                "minBufferBytes" to result.minBufferBytes.toDouble(),
+                "bufferBytes" to result.bufferBytes.toDouble(),
+                "bytesWritten" to result.bytesWritten.toDouble(),
+                "headFinal" to result.headFinal.toDouble(),
+                "audioMode" to result.audioMode.toDouble(),
+                "streamVolume" to result.streamVolume.toDouble(),
+                "maxVolume" to result.maxVolume.toDouble(),
+                "chimeWaitMs" to outcome.chimeWaitMs.toDouble(),
+                "postChimeGuardMs" to outcome.guardMs.toDouble(),
+            ),
+            labels = mapOf(
+                "phase" to "listen_start",
+                "triggerSource" to triggerSource,
+                "trackState" to result.trackState,
+                "usage" to result.usage,
+                "contentType" to result.contentType,
+                "reason" to result.reason,
+                "error" to (result.error ?: "none"),
+            ),
+        )
     }
 
     private fun prepareWhisperAudio(
@@ -1589,6 +1949,9 @@ class CopilotoForegroundService : Service(), KoinComponent {
 
     override fun onDestroy() {
         logger.info("SERVICE", "DESTROY", "Servicio destruido")
+        unregisterUserPresentReceiver()
+        clearPendingUnlock("service_destroy")
+        releaseActivationWakeLock()
         serviceScope.cancel()
         sttAudioStore.clear()
         runCatching { audioSession.close() }
@@ -1616,6 +1979,8 @@ class CopilotoForegroundService : Service(), KoinComponent {
     }
 
     companion object {
+        const val ACTIVATION_WAKE_LOCK_TIMEOUT_MS = 20_000L
+
         private val ALLOWED_ACTIONS = setOf(
             ServiceContract.ACTION_ARM,
             ServiceContract.ACTION_DISARM,

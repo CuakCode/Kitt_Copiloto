@@ -7,7 +7,7 @@ Si solo quieres instalar y usar la app, empieza por [`README.md`](README.md).
 ## 1. Datos base del proyecto
 
 - **Paquete/aplicación:** `com.copiloto` (`applicationId = "com.copiloto"`, `namespace = "com.copiloto"`).
-- **Versión:** `versionCode = 1`, `versionName = "1.0.0"`.
+- **Versión:** `versionCode = 2`, `versionName = "1.0.1"`.
 - **Android:** `minSdk = 29` (Android 10), `compileSdk = 36`, `targetSdk = 36` (Android 16).
 - **ABI:** solo `arm64-v8a` (`abiFilters += "arm64-v8a"`).
 - **UI:** Kotlin + Jetpack Compose + Material 3, Navigation 3, Koin 4.2.2, coroutines 1.11.0, serialización Kotlin 1.13.0.
@@ -27,7 +27,7 @@ settings.gradle.kts
 ├─ :core:domain                 Command AST, IntentParser, voz/catálogo, normalización fonética,
 │                               ContactMatcher, DrivingStateMachine, ExecuteCommandUseCase
 ├─ :core:audio                  AudioRecordController, ring buffer, SnrGate, WAV, chime,
-│                               AudioFocusManager, utilidades DSP
+│                               VoiceAudioOutput, ActivationListenSequencer, AudioFocusManager, DSP
 ├─ :core:ml                     pipeline openWakeWord, validador ONNX, Silero VAD, importador SAF,
 │                               ThermalGovernor, Whisper STT, Piper TTS, SttModelResolver
 ├─ :core:ml-native              CMake + JNI: whisper.cpp, sherpa-onnx, DSP C++ y
@@ -52,7 +52,7 @@ settings.gradle.kts
 - Estados: `Idle`, `Armed`, `Beep`, `Listening`, `Transcribing`, `Confirming`, `Acting`, `Cooldown`, `PausedThermal`, `PausedCall`, `Error`.
 - `DrivingStatusHolder` expone `StateFlow<DrivingStatus>` a la UI.
 - `MainActivity` aloja `NavDisplay` de Navigation 3 con rutas `DrivingRoute`, `CommandsRoute`, `SettingsRoute`, `EnrollmentRoute` y `DiagnosticsRoute`; aplica `WindowInsets.safeDrawing` en el contenedor de navegación.
-- La pantalla de inicio (`feature/driving/.../DrivingScreen.kt`) no usa scroll ni `LazyColumn`: es un cockpit de tres bloques con `BoxWithConstraints` raíz y métricas puras `HomeLayoutMetrics.compute(maxWidthDp, maxHeightDp, fontScale)`.
+- La pantalla de inicio (`feature/driving/.../DrivingScreen.kt`) no usa scroll ni `LazyColumn`: es un cockpit de tres bloques con `BoxWithConstraints` raíz y métricas puras `HomeLayoutMetrics.compute(maxWidthDp, maxHeightDp, fontScale)`. La etiqueta visible del estado `Armed` es **«Running»** (antes «Armado»).
 - `MainActivity` inicia el servicio con `ServiceStartGate` mediante acciones de `ServiceContract` (`ACTION_ARM`, `ACTION_DISARM`, `ACTION_TRIGGER`, `ACTION_CANCEL`, `ACTION_TOGGLE_MUTE`, `ACTION_TILE_TOGGLE`, `ACTION_NFC_TRIGGER`, `ACTION_COMPANION_ARM`).
 
 ### Base de datos Room v3
@@ -83,7 +83,7 @@ Características clave:
 ### 3.1 Captura y ring buffer
 
 - `AudioSessionCoordinator` es el único dueño de `AudioRecord` en producción.
-- Formato por defecto (`audio_defaults.json`): 16 kHz, `frameMs = 30`, `hopMs = 10`, ring buffer de 2.0 s, `cooldownMs = 3500`, `disconnectGraceMs = 30000`, `maxListenMs = 8000`.
+- Formato por defecto (`audio_defaults.json`): 16 kHz, `frameMs = 30`, `hopMs = 10`, ring buffer de 2.0 s, `cooldownMs = 3500`, `noMatchCooldownMs = 550` (mínimo anti-eco `450 ms` tras «No entendí la orden»), `postChimeGuardMs = 80`, `disconnectGraceMs = 30000`, `maxListenMs = 8000`.
 - El hilo de audio (`copiloto-audio`) evita asignaciones heap: reutiliza arrays, escribe el ring buffer y actualiza `SnrGate.updateInPlace`.
 - La señal del ring buffer se guarda sin filtrar; openWakeWord la lee en bloques de 1280 muestras y la devuelve exactamente a **int16 float32** (`−32768..32767`) sin filtro paso banda.
 
@@ -132,15 +132,17 @@ Características clave:
   - `WARM` (≤ 3): tier `FAST`, 2 hilos, hop 160 ms.
   - `HOT` (≤ 4): tier `FAST`, 1 hilo, captura pausada.
   - `CRITICAL` (≤ 6): tier `FAST`, 1 hilo, captura pausada.
-- `SttModelResolver` resuelve la preferencia del usuario (`AUTO`, `FAST`, `ACCURATE`) con fallback al modelo alternativo instalado y emite `WARN STT_FALLBACK`.
+- `SttModelResolver` resuelve la preferencia del usuario (`AUTO`, `FAST`, `ACCURATE`) con fallback al modelo alternativo instalado y emite `WARN STT_FALLBACK`. `EffectiveSttModel` calcula el modelo realmente disponible (`whisper_fast`/`whisper_accurate`) para mostrarlo en Home y en el estado en lugar de «Modelo: ninguno».
 - CMake compila con C++17, `-O3` en el puente JNI y en whisper/ggml, sin `+dotprod` (ARMv8.0 seguro) y enlaza con `-Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384` para páginas de 16 KB. Los trabajos nativos se limitan con `CMAKE_JOB_POOLS` (`compile=2`, `link=1`) y `-DANDROID_STL=c++_static`.
 - Catálogo fija `whisper_fast.maxThreads = 4`, `whisper_accurate.maxThreads = 4`, `language = "es"`, `temperature = 0.0`, `noTimestamps = true`, `useDynamicAudioCtx = true`, `minAudioCtx = 256`, `maxAudioCtx = 1500`, `beamSize = 1` y el `initialPrompt` común de comandos.
 
-### 3.6 Chime de confirmación
+### 3.6 Chime de activación (antes de grabar)
 
-- `ConfirmationToneGenerator`: PCM16 mono a 16 kHz, **120 ms**, dos notas ascendentes de 880 Hz y 1320 Hz, amplitud pico ~0.30 y fades de 8 ms para evitar clics.
-- `ConfirmationTonePlayer`: `AudioTrack` estático con `USAGE_ASSISTANCE_SONIFICATION`, `CONTENT_TYPE_SONIFICATION`, `ENCODING_PCM_16BIT`, canal mono; hace `sleep(120 + 25 ms)` y siempre llama a `stop()`/`release()` en `finally`, sin propagar errores de hardware.
-- En el servicio, tras `SPEECH_CAPTURED` se ejecuta primero `audioSession.stopCapture()` (libera `AudioRecord`, NS/AEC), se despacha `CaptureFinished` y luego se lanza el chime en `Dispatchers.IO`. Se omite si el ajuste está desactivado, la orden se canceló, hay llamada activa o no hubo voz (`TranscriptionChimePolicy`). El ajuste se llama **Sonido al empezar a transcribir**, está activado por defecto y se puede probar desde Ajustes.
+- `ConfirmationToneGenerator`: PCM16 mono a 16 kHz, **460 ms** totales = 80 ms de pre-roll + 90 ms de 880 Hz + 110 ms de 1320 Hz + 180 ms de cola de silencio; amplitud `0.60`, fades de 8 ms y relleno de silencio hasta `minBufferSize`.
+- `VoiceAudioOutput` unifica la salida con Piper TTS: `USAGE_ASSISTANCE_NAVIGATION_GUIDANCE` + `CONTENT_TYPE_SPEECH`, `MODE_STREAM`, mono PCM16 y buffer `max(minBufferSize, sampleRate / 5 * 2)`. `ConfirmationTonePlayer` usa `setVolume(1f)`, orden `play() → write(..., WRITE_BLOCKING)` por bloques, comprobación de escrituras negativas, espera real de drenaje por `playbackHeadPosition` acotada y `stop()`/`release()` en `finally`.
+- `ActivationListenSequencer` ordena la activación inicial (palabra disparadora o botón Mic; NFC usa `triggerSource="nfc_trigger"`): `stopWakeWord` → chime drenado en `Dispatchers.IO` → `postChimeGuardMs` (80 ms por defecto, validado `0..300 ms`) → `resetVadAndPreRoll` (Silero VAD + `AudioRingBuffer`/pre-roll/SNR) → `startCaptureForSpeech()`. El chime ya **no** se reproduce en `SPEECH_CAPTURED` ni al pasar a `TRANSCRIBING`; las ventanas secundarias de confirmación sí/no no suenan.
+- `TranscriptionChimePolicy` decide solo por ajuste activo, cancelación y llamada activa (ya no depende de `hadSpeech`). Si `ACTION_CANCEL` o un cambio de estado llega durante el chime o el guard, no se abre la captura ni se transcribe; si no hay voz tras el chime, el timeout de silencio normal sigue igual. El ajuste visible es **Sonido al activar el micrófono** (clave DataStore `transcribe_chime`, activado por defecto) y se puede probar con **PROBAR** en Ajustes, que muestra el diagnóstico de volumen/resultado.
+- `AUDIO/STT_START_CHIME` registra `phase="listen_start"`, `triggerSource`, `played`, `durationMs`, `chimeWaitMs`, `postChimeGuardMs`, `pcmPeak`, `pcmRms`, `minBufferBytes`, `bufferBytes`, `bytesWritten`, `headFinal`, `audioMode`, `streamVolume`, `maxVolume`, `usage`, `contentType`, `reason` y `error`, antes de `CAPTURE_STARTED`.
 
 ### 3.7 Piper TTS offline
 
@@ -178,7 +180,7 @@ Los assets de fábrica están en `app/src/main/assets/config/` y se cargan media
 | Archivo | `schemaVersion` | Contenido principal |
 |---|---:|---|
 | `app_priorities.json` | 1 | Orden de apps de vídeo (`PipePipe`, `NewPipe`, `ReVanced`, `ReVanced Extended`, `YouTube`), navegadores, destinos de navegación (Maps, Waze, Radarbot, GPS), buscadores y motor por defecto (`brave`). |
-| `audio_defaults.json` | 1 | Parámetros de captura, VAD, SnrGate, disparador, HPF, gate, atenuación y perfiles térmicos (`NORMAL`, `WARM`, `HOT`, `CRITICAL`). |
+| `audio_defaults.json` | 1 | Parámetros de captura, VAD, SnrGate, disparador, HPF, gate, atenuación, cooldowns (`cooldownMs`, `noMatchCooldownMs`), `postChimeGuardMs` y perfiles térmicos (`NORMAL`, `WARM`, `HOT`, `CRITICAL`). |
 | `intent_grammar.json` | 1 | Lenguaje `es`, muletillas, palabras de cancelar/confirmar/negar, números y patrones de comandos (`NAVIGATE_APP`, `NAVIGATE_DEFAULT`, `PLAY_YOUTUBE`, `SEARCH_BRAVE`, `READ_WHATSAPP`, `READ_LAST_NOTIFICATION`, `CALL_CONTACT`, multimedia, estado y silencio) + atajos (`casa`, `trabajo`, `gasolinera`, etc.). |
 | `phonetic_aliases.json` | 1 | Alias fonéticos (`yutub`, `paip paip`, `guasap`, etc.) y mapa de nombres de app a identificadores. |
 | `notification_policy.json` | 1 | Paquetes de WhatsApp/mensajes, lista negra de banca/2FA/correo, regex y categorías ignoradas, flags ongoing, ventana de agrupación (`120000 ms`), `maxBuffered = 60`, `maxMessagesPerRead = 5`. |
@@ -194,11 +196,13 @@ Funcionamiento:
 
 ## 6. Integración con PipePipe / NewPipe y autoplay
 
-- `DeepLinkBuilder` considera forks de NewPipe a `InfinityLoop1309.NewPipeEnhanced`, `org.schabi.newpipe` o cualquier paquete/`displayName` que contenga `newpipe`/`pipepipe`.
-- Ruta principal: `Intent(ACTION_SEND)` con MIME `text/plain`, `EXTRA_TEXT = query` y componente explícito `org.schabi.newpipe.RouterActivity`, tras comprobar que la actividad existe con `PackageManager`.
+- `DeepLinkBuilder` considera forks de NewPipe a `InfinityLoop1309.NewPipeEnhanced`, `org.schabi.newpipe` o cualquier paquete/`displayName` que contenga `newpipe`/`pipepipe`. `<queries>` declara el intent `ACTION_SEND` con MIME `text/plain` (además de `scheme="google.navigation"` para Maps).
+- Ruta principal: `Intent(ACTION_SEND)` con MIME `text/plain`, `EXTRA_TEXT = query` y componente explícito `org.schabi.newpipe.RouterActivity`, tras comprobar que la actividad existe con `PackageManager`. En arranque en frío se abre `getLaunchIntentForPackage` y se espera a que la ventana objetivo aparezca en `OptionalAccessibilityAutomator` (máximo `1400 ms`) en lugar de un retardo ciego de 350 ms; después se envía `ACTION_SEND` y se arma el autoplay con timeout de 20 s.
 - Si el fork no expone `RouterActivity`, se abre la app y se usa el fallback del `AccessibilityService` (lupa + texto + envío). YouTube oficial y ReVanced usan `ACTION_SEARCH` con `SearchManager.QUERY`/`query` y URI de búsqueda.
-- `AutoplaySelector` (JVM pura) analiza el árbol de accesibilidad: ignora barra superior, campo de búsqueda, pestañas, chips, cabeceras y anuncios; prioriza coincidencia de tokens de la consulta y evita pulsar vídeos del feed cuando detecta pantalla de inicio/campo vacío.
-- El `CopilotoAccessibilityService` está desactivado por defecto, solo se arma durante 15 s tras una orden de YouTube y emite eventos `ACCESS/AUTOPLAY_TARGET`, `AUTOPLAY_ARMED`, `AUTOPLAY_EVENT`, `AUTOPLAY_NODE_SCAN`, `AUTOPLAY_CLICKED`, `AUTOPLAY_DIALOG`, `AUTOPLAY_SEARCH_FALLBACK`, `AUTOPLAY_DISARMED` y `AUTOPLAY_TIMEOUT` (sin consultas ni PII).
+- `AutoplaySelector` (JVM pura) analiza el árbol de accesibilidad: ignora barra superior, campo de búsqueda, pestañas, chips, cabeceras, anuncios y ventanas de `com.android.systemui`; prioriza coincidencia de tokens de la consulta y evita pulsar vídeos del feed cuando detecta pantalla de inicio/campo vacío.
+- El `CopilotoAccessibilityService` está desactivado por defecto, solo se arma durante 20 s tras una orden de YouTube, re-escanea activamente cada `450 ms` mientras `AUTOPLAY_ARMED` sigue vigente, ignora eventos con pantalla apagada/bloqueada y pausa/extiende el timeout mientras la pantalla no esté disponible. Emite `ACCESS/AUTOPLAY_TARGET`, `AUTOPLAY_ARMED`, `AUTOPLAY_EVENT`, `AUTOPLAY_NODE_SCAN`, `AUTOPLAY_CLICKED`, `AUTOPLAY_DIALOG`, `AUTOPLAY_SEARCH_FALLBACK`, `AUTOPLAY_DISARMED` y `AUTOPLAY_TIMEOUT` (sin consultas ni PII).
+- **Mapas con pantalla apagada/bloqueada:** Maps y GPS por defecto usan primero `google.navigation:q=<destino>&mode=d` (con paquete `com.google.android.apps.maps` para Maps), seguido de `https://www.google.com/maps/dir/?api=1&destination=<destino>` y `geo:0,0?q=<destino>`. `IntentLauncher` usa `FLAG_ACTIVITY_NEW_TASK | FLAG_ACTIVITY_CLEAR_TOP`.
+- **Despertar y desbloqueo seguro:** `ScreenAwareLaunchPolicy` y `ScreenStateProvider` (`isInteractive`, `isKeyguardLocked`, `isDeviceLocked`) deciden lanzar ya, despertar y esperar, o encolar. `WakeLaunchActivity` (transparente, `showWhenLocked`, `turnScreenOn`, `SCREEN_BRIGHT_WAKE_LOCK` 3 s) despierta la pantalla y el servicio mantiene un `PARTIAL_WAKE_LOCK` de 20 s durante la activación (`WAKE_LOCK`, permiso normal sin red). Con bloqueo seguro no se intenta saltar PIN/patrón/huella: `PendingUnlockQueue` guarda una única acción en RAM con TTL de 60 s, avisa por Piper TTS y se ejecuta una sola vez tras `ACTION_USER_PRESENT` y pantalla desbloqueada; se limpia al cancelar, expirar o destruir. Los logs de pantalla solo incluyen los booleanos `isInteractive`, `isKeyguardLocked` e `isDeviceLocked`, nunca destinos ni consultas.
 
 ## 7. Compilación desde código fuente
 
@@ -222,12 +226,12 @@ Funcionamiento:
 # Lint
 ./gradlew --max-workers=1 :app:lintDebug
 
-# Release con R8/shrink (sin firma por defecto: app-release-unsigned.apk)
+# Release con R8/shrink (firmada si existe keystore.properties local; si no, unsigned)
 ./gradlew --max-workers=1 :app:assembleRelease
 
 # Auditoría del APK: permisos, zipalign 16 KB, ELF 16 KB y JNI 16/16
 ./tools/verify_apk.sh app/build/outputs/apk/debug/app-debug.apk
-./tools/verify_apk.sh app/build/outputs/apk/release/app-release-unsigned.apk
+./tools/verify_apk.sh app/build/outputs/apk/release/app-release.apk
 ```
 
 `gradle.properties` fija `org.gradle.jvmargs=-Xmx1536m`, `kotlin.daemon.jvmargs=-Xmx768m`, `org.gradle.workers.max=2`, `org.gradle.parallel=false` y `kotlin.compiler.execution.strategy=in-process`; `--max-workers=1` limita la compilación completa en entornos con poca RAM.
@@ -242,7 +246,7 @@ Las fuentes necesarias ya están vendorizadas en el repositorio; no hace falta d
 
 ### Firma local y `keystore.properties`
 
-El build de release actual no declara `signingConfig`, por lo que produce un APK sin firmar. Para firmar localmente:
+`app/build.gradle.kts` crea `signingConfigs.release` de forma condicional solo si existe un `keystore.properties` local válido en la raíz con la ruta del almacén, la contraseña del almacén, el alias y la contraseña de la clave; en ese caso `buildTypes.release` firma con él y genera `app-release.apk`. Si no existe o está incompleto, el release queda sin firmar (`app-release-unsigned.apk`). Para preparar tu propia firma local:
 
 1. Crea un keystore fuera del repositorio (o en una ruta local ignorada):
 
@@ -252,7 +256,7 @@ El build de release actual no declara `signingConfig`, por lo que produce un APK
 
 2. Crea un archivo `keystore.properties` **local** en la raíz (nunca lo subas a Git; `.gitignore` lo excluye) con la ruta del almacén, la contraseña del almacén, el alias y la contraseña de la clave. No guardes credenciales reales en el repositorio ni en ejemplos versionados.
 
-3. Añade en tu copia local la configuración de firma en `app/build.gradle.kts` (ejemplo; no está incluida en el repositorio) leyendo ese archivo y asignando `signingConfigs { create("release") { ... } }` a `buildTypes.release`. Alternativamente, firma el APK fuera de Gradle con `apksigner` usando el mismo keystore.
+3. Compila `:app:assembleRelease` para que Gradle firme automáticamente con esa configuración; también puedes firmar el APK fuera de Gradle con `apksigner` usando el mismo keystore.
 
 **Compatibilidad con `adb install -r`:** no cambies `applicationId`, las rutas de paquetes Kotlin, el esquema Room v3 (`MIGRATION_2_3` incluida), los nombres de DataStore (`copiloto_settings`, `copiloto_secure`, `copiloto.db`), los archivos de `filesDir` ni las firmas JNI/`libcopiloto_native.so`. Para actualizar una instalación existente necesitas el **mismo keystore** y `versionCode` mayor o igual; un keystore distinto obliga a desinstalar y pierde los datos locales.
 
@@ -271,6 +275,7 @@ El build de release actual no declara `signingConfig`, por lo que produce un APK
 | `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_MICROPHONE`, `FOREGROUND_SERVICE_SPECIAL_USE` | Servicio en primer plano de micrófono/asistente | No |
 | `REQUEST_COMPANION_RUN_IN_BACKGROUND`, `REQUEST_COMPANION_START_FOREGROUND_SERVICES_FROM_BACKGROUND` | CompanionDeviceManager para presencia del coche | Sí |
 | `MODIFY_AUDIO_SETTINGS` | Enrutado/efectos de audio | No |
+| `WAKE_LOCK` | Wake locks parciales de activación (20 s) y despertar breve de pantalla; permiso normal sin red | No |
 | `SYSTEM_ALERT_WINDOW` | Exención de Android 10+ para abrir apps desde el FGS; se concede manualmente en Ajustes | Sí |
 
 ### Permisos y componentes prohibidos
@@ -278,7 +283,7 @@ El build de release actual no declara `signingConfig`, por lo que produce un APK
 - El manifiesto elimina explícitamente `INTERNET` y `ACCESS_NETWORK_STATE` con `tools:node="remove"` y elimina el proveedor `ai.onnxruntime.TelemetryInitializer` de ONNX Runtime con `tools:node="remove"`.
 - `verifyNoInternetPermission` falla el build si en el manifiesto fusionado o classpath aparecen `INTERNET`, `ACCESS_NETWORK_STATE`, `ACCESS_WIFI_STATE`, `CHANGE_NETWORK_STATE`, `CHANGE_WIFI_STATE`, `ACCESS_BACKGROUND_LOCATION`, `QUERY_ALL_PACKAGES`, `usesCleartextTraffic="true"`, GMS/Firebase/Crashlytics/Sentry/AppsFlyer/Facebook Ads/OkHttp/Retrofit/WebKit o tokens similares.
 - No se declaran `WRITE_CONTACTS`, `BLUETOOTH_SCAN`, ubicación fina/coarse ni `QUERY_ALL_PACKAGES`.
-- `<queries>` declara explícitamente los paquetes de Maps, Waze, Radarbot, PipePipe/NewPipe, ReVanced, YouTube, Brave, Spotify, WhatsApp, Signal, Telegram, SMS, autenticadores y correo, además de intents `geo:`, `https://`/`http://`, búsqueda y `MAIN`/`LAUNCHER` para el selector local de apps lanzables de privacidad de notificaciones.
+- `<queries>` declara explícitamente los paquetes de Maps, Waze, Radarbot, PipePipe/NewPipe, ReVanced, YouTube, Brave, Spotify, WhatsApp, Signal, Telegram, SMS, autenticadores y correo, además de intents `geo:`, `google.navigation`, `https://`/`http://`, `ACTION_SEND` con `text/plain`, búsqueda y `MAIN`/`LAUNCHER` para el selector local de apps lanzables de privacidad de notificaciones.
 - `tools/verify_apk.sh` comprueba con `aapt2` la ausencia de permisos prohibidos (incluidos `WRITE_CONTACTS`, `BLUETOOTH_SCAN` y ubicación), ejecuta `zipalign -c -P 16 -v 4`, verifica que todos los `.so` arm64-v8a tengan segmentos `LOAD` con alineación ≥ `0x4000` (16 KB) y llama a `tools/verify_jni_symbols.py` con `javap`/`nm` para validar los 16 símbolos JNI de `libcopiloto_native.so`.
 
 ### Privacidad de datos
@@ -314,7 +319,7 @@ Los logs se pueden ver/exportar en **Diagnóstico** y se escriben en `filesDir/l
 | `AUDIO/CAPTURE_STOPPED` | Se libera la captura | — |
 | `VAD/SPEECH_CAPTURED` | Silero VAD más endpointing cierran la voz | `speechMs`, `capturedMs`, métricas de `WhisperAudioPreprocessor` (`rmsDb`, `peak`, `gainApplied`, `clippedSamples`, HPF) y etiquetas de audio. |
 | `STT/TRANSCRIBE_DONE` | Whisper termina (éxito o fallo) | `ok`, `chars`, `sttMs`, `audioMs`, `audioCtx`, `threads`, `beamSize`, `rtf`, `modelId`, `requested`, `fallback`, `pipelineId`; nunca el texto salvo `pii` redactado. |
-| `AUDIO/STT_START_CHIME` | Se decide o reproduce el chime | `played`, `durationMs`, `reason` (`ok`, `disabled`, `cancelled`, `call_active`, `no_speech`, `audio_error`). |
+| `AUDIO/STT_START_CHIME` | Se decide o reproduce el chime al activar (antes de `CAPTURE_STARTED`) | `phase="listen_start"`, `triggerSource`, `played`, `durationMs`, `chimeWaitMs`, `postChimeGuardMs`, `pcmPeak`, `pcmRms`, `minBufferBytes`, `bufferBytes`, `bytesWritten`, `headFinal`, `audioMode`, `streamVolume`, `maxVolume`, `usage`, `contentType`, `reason`, `error`. |
 | `AUDIO/FOCUS_REQUEST` | Solicitud de ducking de audio | `granted`, `alreadyHeld`; `AUDIO/FOCUS_CHANGE` registra cambios del listener. |
 | `PARSER/MATCH`, `PARSER/NO_MATCH` | Resultado del parser y regla aplicada | Etiquetas no sensibles, longitudes y reglas; `pii` redactado cuando aplica. |
 | `ACCESS/AUTOPLAY_*` | Automatización opcional de PipePipe/NewPipe/YouTube | `AUTOPLAY_TARGET`, `AUTOPLAY_ARMED`, `AUTOPLAY_EVENT`, `AUTOPLAY_NODE_SCAN`, `AUTOPLAY_CLICKED`, `AUTOPLAY_DIALOG`, `AUTOPLAY_SEARCH_FALLBACK`, `AUTOPLAY_DISARMED`, `AUTOPLAY_TIMEOUT`; sin contenido de la consulta. |

@@ -43,6 +43,7 @@ import com.copiloto.core.designsystem.AppPalette
 import com.copiloto.core.designsystem.LocalAppPalette
 import com.copiloto.core.domain.DrivingState
 import com.copiloto.core.domain.DrivingStatus
+import com.copiloto.core.domain.HomeModelStatus
 
 private val OledBlack: Color @Composable get() = MaterialTheme.colorScheme.background
 private val Panel: Color @Composable get() = LocalAppPalette.current.surfaceAlt
@@ -71,9 +72,9 @@ private fun accentFor(state: DrivingState): Color = when (state) {
     is DrivingState.Error -> AccentRed
 }
 
-private fun shortStateLabel(state: DrivingState): String = when (state) {
+internal fun shortStateLabel(state: DrivingState): String = when (state) {
     DrivingState.Idle -> "EN ESPERA"
-    DrivingState.Armed -> "ARMADO"
+    DrivingState.Armed -> "Running"
     DrivingState.Beep, DrivingState.Listening -> "ESCUCHANDO"
     DrivingState.Transcribing, DrivingState.Confirming, DrivingState.Acting -> "PROCESANDO"
     is DrivingState.Cooldown -> "ENFRIANDO"
@@ -442,7 +443,7 @@ private fun CenterStatusBlock(
                 modifier = Modifier.weight(1f),
             )
             Text(
-                text = "Modelo: ${status.modelSummary.ifBlank { "ninguno" }}",
+                text = "Modelo: ${HomeModelStatus.label(status.effectiveSttModelId)}",
                 color = Muted,
                 fontSize = 10.sp,
                 lineHeight = 12.sp,

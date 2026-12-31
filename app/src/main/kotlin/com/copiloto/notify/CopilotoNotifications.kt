@@ -64,7 +64,7 @@ object CopilotoNotifications {
         )
         val stateLabel = when (val state = status.state) {
             DrivingState.Idle -> "En espera"
-            DrivingState.Armed -> "Armado"
+            DrivingState.Armed -> "Running"
             DrivingState.Beep -> "Pitido"
             DrivingState.Listening -> "Escuchando"
             DrivingState.Transcribing -> "Transcribiendo"
