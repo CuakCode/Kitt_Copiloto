@@ -1,0 +1,84 @@
+{
+  "schemaVersion": 1,
+  "youtubeTargets": [
+    {
+      "packageName": "InfinityLoop1309.NewPipeEnhanced",
+      "displayName": "PipePipe",
+      "searchAction": "android.intent.action.SEARCH",
+      "searchUriTemplate": "https://www.youtube.com/results?search_query={q}",
+      "useSearchExtra": true,
+      "accessibilityAutoPlay": true
+    },
+    {
+      "packageName": "org.schabi.newpipe",
+      "displayName": "NewPipe",
+      "searchAction": "android.intent.action.SEARCH",
+      "searchUriTemplate": "https://www.youtube.com/results?search_query={q}",
+      "useSearchExtra": true,
+      "accessibilityAutoPlay": true
+    },
+    {
+      "packageName": "app.revanced.android.youtube",
+      "displayName": "ReVanced YouTube",
+      "searchAction": "android.intent.action.SEARCH",
+      "searchUriTemplate": "https://www.youtube.com/results?search_query={q}",
+      "useSearchExtra": true,
+      "accessibilityAutoPlay": true
+    },
+    {
+      "packageName": "app.rvx.android.youtube",
+      "displayName": "ReVanced Extended",
+      "searchAction": "android.intent.action.SEARCH",
+      "searchUriTemplate": "https://www.youtube.com/results?search_query={q}",
+      "useSearchExtra": true,
+      "accessibilityAutoPlay": true
+    },
+    {
+      "packageName": "com.google.android.youtube",
+      "displayName": "YouTube oficial",
+      "searchAction": "android.intent.action.SEARCH",
+      "searchUriTemplate": "https://www.youtube.com/results?search_query={q}",
+      "useSearchExtra": true,
+      "accessibilityAutoPlay": false
+    }
+  ],
+  "youtubeBrowserFallbackUrl": "https://www.youtube.com/results?search_query={q}",
+  "browserPackages": [
+    "com.brave.browser"
+  ],
+  "navigationTargets": [
+    {
+      "id": "gmaps",
+      "displayName": "Google Maps",
+      "packageNames": ["com.google.android.apps.maps"],
+      "uriTemplates": ["google.navigation:q={q}", "geo:0,0?q={q}"]
+    },
+    {
+      "id": "waze",
+      "displayName": "Waze",
+      "packageNames": ["com.waze"],
+      "uriTemplates": ["waze://?q={q}&navigate=yes", "https://waze.com/ul?q={q}&navigate=yes"]
+    },
+    {
+      "id": "radarbot",
+      "displayName": "Radarbot",
+      "packageNames": ["com.vialsoft.radarbot_free", "com.vialsoft.radarbot"],
+      "uriTemplates": ["radarbot://search?q={q}", "geo:0,0?q={q}"]
+    },
+    {
+      "id": "defaultGps",
+      "displayName": "GPS por defecto",
+      "packageNames": [],
+      "uriTemplates": ["geo:0,0?q={q}", "google.navigation:q={q}"]
+    }
+  ],
+  "defaultNavigationTargetId": "defaultGps",
+  "searchEngines": {
+    "brave": "https://search.brave.com/search?q={q}",
+    "duckduckgo": "https://duckduckgo.com/?q={q}",
+    "startpage": "https://www.startpage.com/sp/search?query={q}",
+    "searxng": "https://searx.be/search?q={q}"
+  },
+  "defaultSearchEngine": "brave",
+  "bravePackageName": "com.brave.browser"
+}

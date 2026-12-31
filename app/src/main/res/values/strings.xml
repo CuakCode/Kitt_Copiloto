@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Kitt Copiloto</string>
+    <string name="tile_label">Kitt Copiloto</string>
+    <string name="accessibility_label">Kitt Copiloto: pulsar primer resultado</string>
+    <string name="accessibility_description">Módulo opcional y desactivado por defecto. Solo actúa durante 15 s tras una orden de YouTube y pulsa una vez el primer resultado visible en PipePipe, NewPipe, ReVanced o YouTube. No lee ni envía contenido a ningún sitio.</string>
+    <string name="channel_status">Estado de Kitt Copiloto</string>
+    <string name="channel_alert">Avisos de activación</string>
+</resources>

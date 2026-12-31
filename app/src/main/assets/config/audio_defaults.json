@@ -1,0 +1,68 @@
+{
+  "schemaVersion": 1,
+  "sampleRate": 16000,
+  "frameMs": 30,
+  "hopMs": 10,
+  "ringBufferSeconds": 2.0,
+  "snrThresholdDb": 8.0,
+  "snrNoiseFloorAlpha": 0.02,
+  "cooldownMs": 3500,
+  "disconnectGraceMs": 30000,
+  "beepDelayMs": 120,
+  "vadSilenceMs": 700,
+  "vadMinSpeechMs": 200,
+  "maxListenMs": 8000,
+  "vadThreshold": 0.5,
+  "confirmWindowMs": 3000,
+  "duckingDelayMs": 60,
+  "triggerThreshold": 0.87,
+  "triggerMinConsecutiveWindows": 2,
+  "triggerStepMs": 80,
+  "triggerStepSamples": 1280,
+  "triggerContextSamples": 480,
+  "triggerFrames": 76,
+  "triggerWindowMs": 80,
+  "triggerHopMs": 80,
+  "bandLowHz": 1800.0,
+  "bandHighHz": 5200.0,
+  "captureAudioSource": "VOICE_RECOGNITION",
+  "hpfCutoffHz": 110.0,
+  "whisperNoiseGateRms": 0.006,
+  "whisperNoiseMaxGain": 2.0,
+  "vadPreRollMs": 400,
+  "vadPostRollMs": 450,
+  "thermalProfiles": [
+    {
+      "name": "NORMAL",
+      "maxThermalStatus": 2,
+      "sttModelTier": "ACCURATE",
+      "whisperThreads": 4,
+      "triggerHopMs": 80,
+      "pauseCapture": false
+    },
+    {
+      "name": "WARM",
+      "maxThermalStatus": 3,
+      "sttModelTier": "FAST",
+      "whisperThreads": 2,
+      "triggerHopMs": 160,
+      "pauseCapture": false
+    },
+    {
+      "name": "HOT",
+      "maxThermalStatus": 4,
+      "sttModelTier": "FAST",
+      "whisperThreads": 1,
+      "triggerHopMs": 80,
+      "pauseCapture": true
+    },
+    {
+      "name": "CRITICAL",
+      "maxThermalStatus": 6,
+      "sttModelTier": "FAST",
+      "whisperThreads": 1,
+      "triggerHopMs": 80,
+      "pauseCapture": true
+    }
+  ]
+}

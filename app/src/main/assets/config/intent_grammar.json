@@ -1,0 +1,203 @@
+{
+  "schemaVersion": 1,
+  "language": "es",
+  "fillerWords": [
+    "oye",
+    "eh",
+    "oh",
+    "ok",
+    "okay",
+    "copiloto",
+    "por favor",
+    "porfa",
+    "venga",
+    "a ver"
+  ],
+  "cancelWords": [
+    "cancelar",
+    "cancela",
+    "cancela eso",
+    "para",
+    "parar",
+    "stop",
+    "detente",
+    "olvidalo",
+    "olvidala",
+    "no sigas"
+  ],
+  "confirmWords": [
+    "si",
+    "confirmar",
+    "confirma",
+    "vale",
+    "hazlo",
+    "adelante",
+    "correcto",
+    "de acuerdo",
+    "si hazlo",
+    "leelo"
+  ],
+  "denyWords": [
+    "no",
+    "no gracias",
+    "negativo",
+    "mejor no",
+    "cancela",
+    "cancelar",
+    "no lo leas"
+  ],
+  "numbers": {
+    "cero": 0,
+    "un": 1,
+    "uno": 1,
+    "dos": 2,
+    "tres": 3,
+    "cuatro": 4,
+    "cinco": 5,
+    "seis": 6,
+    "siete": 7,
+    "ocho": 8,
+    "nueve": 9,
+    "diez": 10,
+    "quince": 15,
+    "veinte": 20,
+    "veinticinco": 25,
+    "treinta": 30,
+    "cuarenta": 40,
+    "sesenta": 60
+  },
+  "commands": [
+    {
+      "id": "NAVIGATE_APP",
+      "patterns": [
+        "busca en (?<app>maps|mapas|google maps|waze|radarbot) (?<destination>.+)",
+        "busca (?<destination>.+) en (?<app>maps|mapas|google maps|waze|radarbot)",
+        "(?:navega|ve|vamos|ir) (?:con|en|por) (?<app>waze|maps|mapas|google maps|radarbot) (?:a|al|hasta) (?<destination>.+)",
+        "abre (?<app>waze|maps|mapas|google maps|radarbot) y (?:busca|navega a|ve a|ll[eé]vame a) (?<destination>.+)",
+        "pon (?:en )?(?<app>waze|maps|mapas|google maps|radarbot) (?:la ruta a|ruta a|a) (?<destination>.+)",
+        "ruta (?:en|con) (?<app>waze|maps|mapas|google maps|radarbot) (?:a|hasta) (?<destination>.+)"
+      ]
+    },
+    {
+      "id": "NAVIGATE_DEFAULT",
+      "patterns": [
+        "(?:ll[eé]vame|yebame|yevame|lievame) (?:a|al|hasta) (?<destination>.+)",
+        "(?:navega|navegar|ir|vamos|ve|sal|salir|voy) (?:a|al|hasta|hacia) (?<destination>.+)",
+        "(?:como llego|como voy|como llegar) (?:a|al|hasta) (?<destination>.+)",
+        "(?:ruta a|ruta hacia|destino) (?<destination>.+)",
+        "(?:pon|inicia|iniciar) (?:la )?ruta (?:a|al|hacia) (?<destination>.+)"
+      ]
+    },
+    {
+      "id": "PLAY_YOUTUBE",
+      "patterns": [
+        "(?:pon|ponme|reproduce|busca|escucha|mira) (?:en )?(?<app>youtube|yt|newpipe|pipepipe|revanced|spotify) (?<query>.+)",
+        "(?:pon|ponme|reproduce|busca|escucha|mira) (?<query>.+) en (?<app>youtube|yt|newpipe|pipepipe|revanced|spotify)",
+        "(?:busca|pon|ponme|reproduce) (?:el |la )?(?:video|musica|tema|cancion) de (?<query>.+?)(?: en (?<app>youtube|yt|newpipe|pipepipe|revanced|spotify))?",
+        "(?:abre|abrir|lanza|lanzar) (?<app>youtube|yt|newpipe|pipepipe|revanced|spotify) y (?:busca|buscar|pon|ponme|reproduce) (?<query>.+)",
+        "(?<app>youtube|yt) (?<query>.+)"
+      ]
+    },
+    {
+      "id": "SEARCH_BRAVE",
+      "patterns": [
+        "abre brave y busca (?<query>.+)",
+        "(?:busca|buscar|search) en (?<engine>brave|duckduckgo|startpage|searxng) (?<query>.+)",
+        "(?:busca|buscar) (?<query>.+) en brave",
+        "(?:busca|buscar) en (?:internet|la web|el navegador) (?<query>.+)",
+        "brave (?<query>.+)"
+      ]
+    },
+    {
+      "id": "READ_WHATSAPP",
+      "patterns": [
+        "lee (?:el )?(?:ultimo )?(?:mensaje )?(?:de )?(?:whatsapp)(?: business)?",
+        "(?:que me ha|que me|me ha|que) (?:dicho|llegado|escrito|enviado) (?:en )?whatsapp$",
+        "lee (?:el )?ultimo mensaje$",
+        "lee whatsapp$"
+      ]
+    },
+    {
+      "id": "READ_LAST_NOTIFICATION",
+      "patterns": [
+        "lee (?:la )?(?:ultima )?(?:notificacion|notificaciones|noti)$",
+        "que notificaciones (?:tengo|hay|me han llegado)$",
+        "lee (?:el|la) ultimo aviso$"
+      ]
+    },
+    {
+      "id": "CALL_CONTACT",
+      "patterns": [
+        "(?:llama|marca|telefonea|telefona|llamar) (?:a|al) (?<contact>.+)",
+        "(?:haz una )?llamada (?:a|al) (?<contact>.+)",
+        "llama (?<contact>.+)"
+      ]
+    },
+    {
+      "id": "MEDIA_PAUSE",
+      "patterns": [
+        "^(?:pausa|pausar|pause|play pausa)$",
+        "^(?:pausa|pausar|para|parar|deten|detener|quita|silencia) (?:la )?(?:musica|reproduccion|cancion)$"
+      ]
+    },
+    {
+      "id": "MEDIA_PLAY",
+      "patterns": [
+        "^(?:reanuda|reanudar|continua|continuar|sigue|play)(?: (?:la )?musica)?$",
+        "^(?:pon|reproduce) (?:la )?musica$"
+      ]
+    },
+    {
+      "id": "MEDIA_NEXT",
+      "patterns": [
+        "^(?:siguiente|siguiente cancion|salta|saltar|saltar cancion|salta la cancion|cambia de cancion|next)$"
+      ]
+    },
+    {
+      "id": "MEDIA_REPEAT",
+      "patterns": [
+        "^(?:repite|repetir|repite la cancion|repite tema|otra vez la cancion)$"
+      ]
+    },
+    {
+      "id": "MEDIA_VOLUME_UP",
+      "patterns": [
+        "^(?:mas volumen|sube el volumen|subir el volumen|sube la musica|volumen mas alto|mas alto|sube)$"
+      ]
+    },
+    {
+      "id": "MEDIA_VOLUME_DOWN",
+      "patterns": [
+        "^(?:menos volumen|baja el volumen|bajar el volumen|baja la musica|volumen mas bajo|mas bajo|baja)$"
+      ]
+    },
+    {
+      "id": "STATUS_TIME",
+      "patterns": [
+        "^(?:que hora es|que hora tienes|dime la hora|hora actual|dime que hora es|que hora)$"
+      ]
+    },
+    {
+      "id": "STATUS_BATTERY",
+      "patterns": [
+        "^(?:cuanta bateria tengo|cuanta bateria queda|cual es la bateria|como esta la bateria|nivel de bateria|que bateria tengo|bateria)$"
+      ]
+    },
+    {
+      "id": "SILENCE_MINUTES",
+      "patterns": [
+        "^(?:silencia|silenciar|silenciame|callate|callar) (?:(?<minutes>\\d+|cero|un|uno|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|quince|veinte|veinticinco|treinta|cuarenta|sesenta) )?(?:minutos?|min)$",
+        "^(?:modo silencio|silencia todo|silencio total)$"
+      ]
+    }
+  ],
+  "shortcuts": {
+    "casa": "Casa",
+    "trabajo": "Trabajo",
+    "gasolinera": "Gasolinera más cercana",
+    "gasolinero": "Gasolinera más cercana",
+    "gasolinera mas cercana": "Gasolinera más cercana",
+    "gimnasio": "Gimnasio",
+    "oficina": "Oficina"
+  }
+}

@@ -1,0 +1,53 @@
+{
+  "schemaVersion": 1,
+  "whatsappPackages": [
+    "com.whatsapp",
+    "com.whatsapp.w4b"
+  ],
+  "messagePackages": [
+    "com.whatsapp",
+    "com.whatsapp.w4b",
+    "org.thoughtcrime.securesms",
+    "org.telegram.messenger",
+    "com.google.android.apps.messaging",
+    "com.samsung.android.messaging",
+    "com.android.mms"
+  ],
+  "blockedPackages": [
+    "com.paypal.android.p2pmobile",
+    "com.bbva.bbvacontigo",
+    "es.caixabank.caixabankapp",
+    "es.lacaixa.mobile.android.nauta",
+    "com.ing.mobile",
+    "com.google.android.apps.authenticator2",
+    "com.microsoft.authenticator",
+    "com.authy.authy",
+    "com.microsoft.office.outlook",
+    "com.google.android.gm",
+    "com.samsung.android.email.provider"
+  ],
+  "ignoredSystemRegexes": [
+    "buscando mensajes nuevos",
+    "buscando mensajes",
+    "conectando",
+    "conectado a",
+    "desconectado",
+    "actualizando",
+    "sincronizando",
+    "^\\s*$"
+  ],
+  "ignoredCategories": [
+    "android.category.transport",
+    "android.category.alarm",
+    "android.category.call",
+    "android.category.progress",
+    "android.category.service",
+    "android.category.system",
+    "android.category.reminder",
+    "android.category.event"
+  ],
+  "ongoingFlagsIgnored": true,
+  "groupSameSenderWindowMs": 120000,
+  "maxBuffered": 60,
+  "maxMessagesPerRead": 5
+}

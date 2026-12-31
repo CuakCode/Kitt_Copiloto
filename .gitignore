@@ -1,0 +1,125 @@
+# =============================================================================
+# Kitt Copiloto — repositorio limpio: solo fuentes necesarias para compilar
+# Los tests locales NO se borran del disco; simplemente no se publican en Git.
+# =============================================================================
+
+# --- Compilaciones, caché y artefactos ---
+.gradle/
+.kotlin/
+build/
+**/build/
+.cxx/
+.externalNativeBuild/
+local.properties
+*.apk
+*.aab
+*.ap_
+*.dex
+captures/
+*.hprof
+*.o
+*.obj
+*.a
+*.so
+# Excepción necesaria para compilar/enlazar el módulo nativo:
+!core/ml-native/src/main/cpp/third_party/onnxruntime/jni/arm64-v8a/libonnxruntime.so
+
+# --- Tests y reportes locales (excluidos deliberadamente de Git) ---
+**/src/test/
+**/src/androidTest/
+**/src/testDebug/
+**/src/testRelease/
+**/test-results/
+**/reports/
+*.exec
+*.ec
+
+# --- Claves, firmas y secretos ---
+*.jks
+*.keystore
+keystore.properties
+*.p12
+*.pfx
+*.pem
+*.key
+*.pub
+id_rsa*
+id_ed25519*
+.ssh/
+.env
+.env.*
+google-services.json
+*.secret*
+
+# --- Logs, volcados, audios y datos locales ---
+*.jsonl
+*.log
+/*.txt
+*log*.txt
+*dump*.txt
+*.wav
+*.pcm
+*.mp3
+*.ogg
+*.m4a
+*pipepipe_ui*.xml
+copiloto-logs*
+oww_ref/
+tmp/
+*.tmp
+
+# --- Modelos ML pesados ---
+*.bin
+*.onnx
+*.tflite
+*.gguf
+*.pt
+*.pth
+*.tar.bz2
+*.tar.gz
+*.zip
+*.7z
+copiloto-modelos/
+
+
+# --- Terceros: solo fuentes necesarias para el build configurado ---
+**/third_party/**/.github/
+**/third_party/**/docs/
+**/third_party/**/doc/
+**/third_party/**/tests/
+**/third_party/**/test/
+**/third_party/**/examples/
+**/third_party/**/example/
+**/third_party/**/benchmarks/
+**/third_party/**/eSpeakTests/
+**/third_party/**/espeak-ng/android/
+**/third_party/**/espeak-ng/dictsource/
+**/third_party/**/piper-phonemize/etc/
+**/third_party/**/*.gif
+**/third_party/**/*.ipynb
+
+# --- Imágenes sueltas, capturas e imagen fuente del icono ---
+/kitt_copiloto.png
+*.png
+!**/src/main/res/**/*.png
+Screenshot*
+*.jpg
+*.jpeg
+*.webp
+
+# --- IDEs y sistema ---
+.idea/
+*.iml
+.DS_Store
+Thumbs.db
+.vscode/
+
+# --- Documentación interna y archivos no necesarios para compilar ---
+/docs/
+/config/architecture-rules.md
+/config/detekt/
+
+# --- Herramientas: solo la auditoría del APK y su validador JNI ---
+/tools/*
+!/tools/verify_apk.sh
+!/tools/verify_jni_symbols.py

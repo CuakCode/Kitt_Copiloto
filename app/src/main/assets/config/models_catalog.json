@@ -1,0 +1,109 @@
+{
+  "schemaVersion": 2,
+  "models": {
+    "openwakeword_mel": {
+      "kind": "MEL_SPECTROGRAM",
+      "displayName": "openWakeWord Melspectrogram",
+      "fileName": "melspectrogram.onnx",
+      "minBytes": 800000,
+      "sampleRate": 16000,
+      "chunkSamples": 1280,
+      "contextSamples": 480,
+      "numMels": 32,
+      "inputScale": "INT16_FLOAT",
+      "melTransform": {
+        "scale": 0.1,
+        "offset": 2.0
+      },
+      "dtype": "FLOAT32",
+      "inputName": "auto",
+      "outputName": "auto",
+      "pipelineId": "openwakeword_v1"
+    },
+    "openwakeword_embedding": {
+      "kind": "EMBEDDING",
+      "displayName": "openWakeWord Embedding",
+      "fileName": "embedding_model.onnx",
+      "minBytes": 1000000,
+      "frames": 76,
+      "numMels": 32,
+      "embeddingDim": 96,
+      "layout": "NHWC",
+      "dtype": "FLOAT32",
+      "inputName": "auto",
+      "outputName": "auto",
+      "defaultThreshold": 0.87,
+      "minConsecutiveWindows": 2,
+      "pipelineId": "openwakeword_v1"
+    },
+    "silero_vad": {
+      "kind": "VAD",
+      "displayName": "Silero VAD (ONNX)",
+      "fileName": "silero_vad.onnx",
+      "minBytes": 50000,
+      "inputName": "input",
+      "stateName": "state",
+      "srName": "sr",
+      "outputName": "output",
+      "outputStateName": "stateN",
+      "sampleRate": 16000,
+      "windowSamples": 512,
+      "contextSamples": 64,
+      "threshold": 0.5
+    },
+    "whisper_fast": {
+      "kind": "STT",
+      "displayName": "Whisper base Q5_1 (rápido)",
+      "fileName": "ggml-base-q5_1.bin",
+      "minBytes": 40000000,
+      "format": "GGML",
+      "language": "es",
+      "temperature": 0.0,
+      "noTimestamps": true,
+      "maxThreads": 4,
+      "beamSize": 1,
+      "useDynamicAudioCtx": true,
+      "minAudioCtx": 256,
+      "maxAudioCtx": 1500,
+      "initialPrompt": "Comandos de voz: Pon en YouTube, Pon en PipePipe, Abre Waze, Abre Radarbot, Abre Maps, Busca en Brave, Lee el último WhatsApp, ¿Qué hora es?"
+    },
+    "whisper_accurate": {
+      "kind": "STT",
+      "displayName": "Whisper small Q8_0 (preciso)",
+      "fileName": "ggml-small-q8_0.bin",
+      "minBytes": 100000000,
+      "format": "GGML",
+      "language": "es",
+      "temperature": 0.0,
+      "noTimestamps": true,
+      "maxThreads": 4,
+      "beamSize": 1,
+      "useDynamicAudioCtx": true,
+      "minAudioCtx": 256,
+      "maxAudioCtx": 1500,
+      "initialPrompt": "Comandos de voz: Pon en YouTube, Pon en PipePipe, Abre Waze, Abre Radarbot, Abre Maps, Busca en Brave, Lee el último WhatsApp, ¿Qué hora es?"
+    },
+    "piper_es": {
+      "kind": "TTS",
+      "displayName": "Piper español (VITS)",
+      "directoryName": "piper_es",
+      "requiredFiles": [
+        "es_ES.onnx",
+        "tokens.txt",
+        "espeak-ng-data/phontab"
+      ],
+      "minBytes": 1000000,
+      "sampleRate": 22050,
+      "speakerId": 0,
+      "speed": 1.0
+    }
+  },
+  "activeProfile": {
+    "melExtractor": "openwakeword_mel",
+    "embeddingExtractor": "openwakeword_embedding",
+    "vad": "silero_vad",
+    "sttFast": "whisper_fast",
+    "sttAccurate": "whisper_accurate",
+    "tts": "piper_es"
+  }
+}
